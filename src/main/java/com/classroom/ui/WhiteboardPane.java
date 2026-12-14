@@ -8,6 +8,7 @@ import javafx.scene.Group;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.control.TextInputDialog;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
@@ -25,6 +26,9 @@ public class WhiteboardPane extends StackPane {
     public enum DrawMode { FREEHAND, ERASER, SHAPE_RECT, SHAPE_ELLIPSE, SHAPE_LINE, SHAPE_ARROW, SHAPE_TEXT, SELECT }
 
     private static final double HANDLE_SZ = 8.0;
+    private static final double MIN_RESIZE_SIZE = 10.0;
+    private static final Cursor[] CORNER_CURSORS =
+            {Cursor.NW_RESIZE, Cursor.NE_RESIZE, Cursor.SE_RESIZE, Cursor.SW_RESIZE};
 
     // ── Canvas layers ─────────────────────────────────────────────────────────
     private final Canvas          whiteboardCanvas;
@@ -75,6 +79,10 @@ public class WhiteboardPane extends StackPane {
         }
     }
 
+    // Both roles replay committed strokes (including erasers) in draw order.
+    // Only the teacher keeps undo actions. Expiring an action must not erase ink.
+    private final List<StrokeData> liveStrokes = new ArrayList<>();
+    private static final int UNDO_LIMIT = 100;
     private final LinkedList<BoardAction> history   = new LinkedList<>();
     private final LinkedList<BoardAction> redoStack = new LinkedList<>();
     private boolean isUndoRedo = false;
@@ -120,9 +128,9 @@ public class WhiteboardPane extends StackPane {
     // SELECT mode drag
     private enum SelectAction { NONE, MOVING, RESIZING }
     private SelectAction selectAction  = SelectAction.NONE;
-    private int          activeHandle  = -1;
+    private int          pressedHandle = -1;
     private double       sDragX, sDragY;
-    private double       origX, origY, origW, origH;
+    private double       origX, origY;
     private ShapeData    origSdCopy;
 
     // ── Callbacks ─────────────────────────────────────────────────────────────
@@ -326,8 +334,8 @@ public class WhiteboardPane extends StackPane {
                         shapeNodeMap.put(earlyShape.getId(), g);
                         shapeOverlayPane.getChildren().add(g);
                         currentDragShapeId = earlyShape.getId();
-                        // Broadcast SHAPE_ADD so students see the shape appear
-                        if (onShapeAdded != null) onShapeAdded.accept(earlyShape);
+                        // The sender serializes later. Never enqueue the mutable drag object.
+                        if (onShapeAdded != null) onShapeAdded.accept(earlyShape.copy());
                     }
                 }
             }
@@ -543,7 +551,7 @@ public class WhiteboardPane extends StackPane {
         Group g = buildGroup(sd);
         shapeNodeMap.put(sd.getId(), g);
         shapeOverlayPane.getChildren().add(g);
-        if (onShapeAdded != null) onShapeAdded.accept(sd);
+        if (onShapeAdded != null) onShapeAdded.accept(sd.copy());
     }
 
     /** Builds a Group node from ShapeData. Optionally attaches interactive handlers. */
@@ -731,11 +739,13 @@ public class WhiteboardPane extends StackPane {
             e.consume();
             selectAction = SelectAction.NONE;
             ShapeData sd = shapeDataMap.get(id);
-            if (sd != null && onShapeUpdated != null) {
-                if (origSdCopy != null) recordAction(new BoardAction(BoardAction.Type.SHAPE_UPDATE, null, sd.copy(), origSdCopy));
-                origSdCopy = null;
-                onShapeUpdated.accept(sd);
+            if (sd != null && origSdCopy != null) {
+                if (sd.getX() != origSdCopy.getX() || sd.getY() != origSdCopy.getY()) {
+                    recordAction(new BoardAction(BoardAction.Type.SHAPE_UPDATE, null, sd.copy(), origSdCopy));
+                }
+                if (onShapeUpdated != null) onShapeUpdated.accept(sd.copy());
             }
+            origSdCopy = null;
         });
 
         // Double-click: edit text content (TEXT shapes only, SELECT mode)
@@ -754,7 +764,7 @@ public class WhiteboardPane extends StackPane {
             sd.setText(res.get());
             syncNodeFromData(sd);
             recordAction(new BoardAction(BoardAction.Type.SHAPE_UPDATE, null, sd.copy(), oldSdCopy));
-            if (onShapeUpdated != null) onShapeUpdated.accept(sd);
+            if (onShapeUpdated != null) onShapeUpdated.accept(sd.copy());
         });
     }
 
@@ -764,10 +774,9 @@ public class WhiteboardPane extends StackPane {
         clearHandles();
         ShapeData sd = shapeDataMap.get(id);
         if (sd == null) return;
-        double[][] pts = handlePositions(sd);
-        for (int i = 0; i < pts.length; i++) {
-            handles.add(makeHandle(i, pts[i][0], pts[i][1]));
-        }
+        int count = handlePositions(sd).length;
+        for (int i = 0; i < count; i++) handles.add(makeHandle());
+        updateHandles();
         shapeOverlayPane.getChildren().addAll(handles);
     }
 
@@ -782,6 +791,7 @@ public class WhiteboardPane extends StackPane {
         if (sd == null) return;
         double[][] pts = handlePositions(sd);
         for (int i = 0; i < handles.size() && i < pts.length; i++) {
+            handles.get(i).setCursor(pts.length == 2 ? Cursor.CROSSHAIR : CORNER_CURSORS[i]);
             handles.get(i).setX(pts[i][0] - HANDLE_SZ / 2);
             handles.get(i).setY(pts[i][1] - HANDLE_SZ / 2);
         }
@@ -798,45 +808,28 @@ public class WhiteboardPane extends StackPane {
         return new double[][]{{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
     }
 
-    private Rectangle makeHandle(int idx, double cx, double cy) {
-        Rectangle h = new Rectangle(cx - HANDLE_SZ / 2, cy - HANDLE_SZ / 2, HANDLE_SZ, HANDLE_SZ);
+    private Rectangle makeHandle() {
+        Rectangle h = new Rectangle(HANDLE_SZ, HANDLE_SZ);
         h.setFill(Color.WHITE);
         h.setStroke(Color.DODGERBLUE);
         h.setStrokeWidth(1.5);
-        // Cursor
-        Cursor cursor;
-        switch (idx) {
-            case 0: cursor = Cursor.NW_RESIZE; break;
-            case 1: cursor = Cursor.NE_RESIZE; break;
-            case 2: cursor = Cursor.SE_RESIZE; break;
-            case 3: cursor = Cursor.SW_RESIZE; break;
-            default: cursor = Cursor.CROSSHAIR;
-        }
-        h.setCursor(cursor);
 
         h.setOnMousePressed(e -> {
-            if (drawMode != DrawMode.SELECT) return;
+            if (drawMode != DrawMode.SELECT || !e.isPrimaryButtonDown()) return;
+            ShapeData sd = shapeDataMap.get(selectedShapeId);
+            if (sd == null) return;
             e.consume();
             selectAction = SelectAction.RESIZING;
-            activeHandle = idx;
+            pressedHandle = handles.indexOf(h);
             sDragX = e.getSceneX(); sDragY = e.getSceneY();
-            ShapeData sd = shapeDataMap.get(selectedShapeId);
-            if (sd != null) {
-                origX = sd.getX(); origY = sd.getY();
-                origW = sd.getW(); origH = sd.getH();
-                origSdCopy = sd.copy();
-            }
+            origSdCopy = sd.copy();
         });
         h.setOnMouseDragged(e -> {
             if (selectAction != SelectAction.RESIZING) return;
             e.consume();
-            double dx = (e.getSceneX() - sDragX) / zoomLevel;
-            double dy = (e.getSceneY() - sDragY) / zoomLevel;
             ShapeData sd = shapeDataMap.get(selectedShapeId);
             if (sd == null) return;
-            applyResize(sd, activeHandle, dx, dy);
-            syncNodeFromData(sd);
-            updateHandles();
+            applyResize(sd, h, e, false);
             // Stream resize to students while dragging (throttled)
             long nowResize = System.nanoTime();
             if (nowResize - lastShapeDragNs >= SHAPE_DRAG_INTERVAL_NS) {
@@ -849,27 +842,52 @@ public class WhiteboardPane extends StackPane {
             e.consume();
             selectAction = SelectAction.NONE;
             ShapeData sd = shapeDataMap.get(selectedShapeId);
-            if (sd != null && onShapeUpdated != null) {
-                if (origSdCopy != null) recordAction(new BoardAction(BoardAction.Type.SHAPE_UPDATE, null, sd.copy(), origSdCopy));
-                origSdCopy = null;
-                onShapeUpdated.accept(sd);
+            if (sd != null) {
+                // The last drag event can precede the actual release position.
+                applyResize(sd, h, e, true);
+                if (sd.getX() != origSdCopy.getX() || sd.getY() != origSdCopy.getY()
+                        || sd.getW() != origSdCopy.getW() || sd.getH() != origSdCopy.getH()) {
+                    recordAction(new BoardAction(BoardAction.Type.SHAPE_UPDATE, null, sd.copy(), origSdCopy));
+                }
+                if (onShapeUpdated != null) onShapeUpdated.accept(sd.copy());
             }
+            origSdCopy = null;
         });
         return h;
     }
 
-    private void applyResize(ShapeData sd, int idx, double dx, double dy) {
-        if (sd.getType() == ShapeType.LINE || sd.getType() == ShapeType.ARROW) {
-            if (idx == 0) { sd.setX(origX + dx); sd.setY(origY + dy); sd.setW(origW - dx); sd.setH(origH - dy); }
-            else           { sd.setW(origW + dx); sd.setH(origH + dy); }
-            return;
+    private void applyResize(ShapeData sd, Rectangle handle, MouseEvent event, boolean finishing) {
+        // Always measure from the press, even after the moving corner changes sides.
+        double[][] original = handlePositions(origSdCopy);
+        double[] start = original[pressedHandle];
+        double x = start[0] + (event.getSceneX() - sDragX) / zoomLevel;
+        double y = start[1] + (event.getSceneY() - sDragY) / zoomLevel;
+        if (original.length == 2) {
+            // Lines and arrows have ordered endpoints and signed deltas.
+            if (pressedHandle == 0) updateShapeGeometry(sd, x, y, original[1][0], original[1][1]);
+            else updateShapeGeometry(sd, original[0][0], original[0][1], x, y);
+        } else {
+            double[] fixed = original[(pressedHandle + 2) % 4];
+            boolean left = x < fixed[0] || (x == fixed[0] && start[0] < fixed[0]);
+            boolean top = y < fixed[1] || (y == fixed[1] && start[1] < fixed[1]);
+
+            // Allow a smooth crossing. Text needs room for its wrapping inset even in preview.
+            double minimum = finishing || sd.getType() == ShapeType.TEXT ? MIN_RESIZE_SIZE : 0;
+            // A newly drawn box may be smaller than the resize minimum. A click
+            // or a drag on just one axis must not enlarge the untouched dimension.
+            double width = x == start[0] ? origSdCopy.getW() : Math.max(minimum, Math.abs(x - fixed[0]));
+            double height = y == start[1] ? origSdCopy.getH() : Math.max(minimum, Math.abs(y - fixed[1]));
+            sd.setX(left ? fixed[0] - width : fixed[0]);
+            sd.setY(top ? fixed[1] - height : fixed[1]);
+            sd.setW(width);
+            sd.setH(height);
+
+            // Keep the captured JavaFX node and cursor on the corner under the pointer.
+            int movingCorner = top ? (left ? 0 : 1) : (left ? 3 : 2);
+            Collections.swap(handles, handles.indexOf(handle), movingCorner);
         }
-        switch (idx) {
-            case 0: sd.setX(origX+dx); sd.setY(origY+dy); sd.setW(Math.max(10,origW-dx)); sd.setH(Math.max(10,origH-dy)); break;
-            case 1: sd.setY(origY+dy); sd.setW(Math.max(10,origW+dx)); sd.setH(Math.max(10,origH-dy)); break;
-            case 2: sd.setW(Math.max(10,origW+dx)); sd.setH(Math.max(10,origH+dy)); break;
-            case 3: sd.setX(origX+dx); sd.setW(Math.max(10,origW-dx)); sd.setH(Math.max(10,origH+dy)); break;
-        }
+        syncNodeFromData(sd);
+        updateHandles();
     }
 
     // ── Public shape API (student receives these via network) ─────────────────
@@ -912,15 +930,9 @@ public class WhiteboardPane extends StackPane {
 
     /** Returns a full snapshot of current whiteboard state for late-joining students. */
     public FullState getFullState() {
-        // Collect only the strokes that are still "live" (not undone)
-        List<StrokeData> strokes = new ArrayList<>();
-        for (BoardAction a : history) {
-            if (a.type == BoardAction.Type.STROKE && a.stroke != null) {
-                strokes.add(a.stroke);
-            }
-        }
-        List<ShapeData> shapes = new ArrayList<>(shapeDataMap.values());
-        return new FullState(getCanvasW(), getCanvasH(), strokes, shapes);
+        List<ShapeData> shapes = new ArrayList<>(shapeDataMap.size());
+        for (ShapeData shape : shapeDataMap.values()) shapes.add(shape.copy());
+        return new FullState(getCanvasW(), getCanvasH(), new ArrayList<>(liveStrokes), shapes);
     }
 
     /** Read-only view of all currently live shapes on this whiteboard. Used by TeacherUI for PPT export. */
@@ -928,32 +940,22 @@ public class WhiteboardPane extends StackPane {
         return java.util.Collections.unmodifiableMap(shapeDataMap);
     }
 
-    /** Replays a FullState snapshot — used only on the student side after receiving FULL_STATE. */
+    /** Replace the board on student sync, teacher undo/redo sync or PPT slide restore. */
     public void applyFullState(FullState state) {
         clearStrokeProgress();
-        // Resize canvas first
+        history.clear();
+        redoStack.clear();
+        liveStrokes.clear();
+        new ArrayList<>(shapeDataMap.keySet()).forEach(this::silentRemoveShape);
+
+        // Install the new strokes first so resizing repaints exactly once.
+        for (StrokeData stroke : state.strokes) recordStroke(stroke);
         setCanvasSize(state.canvasW, state.canvasH);
-        // Clear everything
-        if (isTransparentBackground) {
-            wbGc.clearRect(0, 0, state.canvasW, state.canvasH);
-        } else {
-            wbGc.setFill(canvasBgColor);
-            wbGc.fillRect(0, 0, state.canvasW, state.canvasH);
-        }
-        annGc.clearRect(0, 0, state.canvasW, state.canvasH);
-        annGc.beginPath();
-        List<String> existing = new ArrayList<>(shapeDataMap.keySet());
-        existing.forEach(this::silentRemoveShape);
-        history.clear(); redoStack.clear();
-        // Replay strokes
-        for (StrokeData s : state.strokes) {
-            drawStrokeOnly(s);
-            history.addLast(new BoardAction(BoardAction.Type.STROKE, s, null, null));
-        }
-        // Replay shapes
         for (ShapeData sd : state.shapes) {
             silentAddShape(sd);
-            history.addLast(new BoardAction(BoardAction.Type.SHAPE_ADD, null, sd.copy(), null));
+            if (teacherMode) {
+                recordAction(new BoardAction(BoardAction.Type.SHAPE_ADD, null, sd.copy(), null));
+            }
         }
     }
 
@@ -981,12 +983,13 @@ public class WhiteboardPane extends StackPane {
         if (!teacherMode) return;   // ← student boards never record history
         if (isUndoRedo) return;
         history.addLast(action);
-        if (history.size() > 100) history.removeFirst();
+        if (history.size() > UNDO_LIMIT) history.removeFirst();
         redoStack.clear();
     }
 
     public void recordStroke(StrokeData stroke) {
-        recordAction(new BoardAction(BoardAction.Type.STROKE, stroke, null, null));
+        liveStrokes.add(stroke);
+        if (teacherMode) recordAction(new BoardAction(BoardAction.Type.STROKE, stroke, null, null));
     }
 
     public void applyStroke(StrokeData stroke) {
@@ -1086,6 +1089,7 @@ public class WhiteboardPane extends StackPane {
             wbGc.setFill(canvasBgColor);
             wbGc.fillRect(0, 0, getCanvasW(), getCanvasH());
         }
+        liveStrokes.removeIf(stroke -> !stroke.isAnnotation());
         history.removeIf(a -> !a.isAnnotation());
         redoStack.removeIf(a -> !a.isAnnotation());
         
@@ -1098,6 +1102,7 @@ public class WhiteboardPane extends StackPane {
         clearStrokeProgress();
         annGc.clearRect(0, 0, getCanvasW(), getCanvasH());
         annGc.beginPath();
+        liveStrokes.removeIf(StrokeData::isAnnotation);
         history.removeIf(BoardAction::isAnnotation);
         redoStack.removeIf(BoardAction::isAnnotation);
         
@@ -1116,11 +1121,15 @@ public class WhiteboardPane extends StackPane {
         BoardAction action = history.removeLast();
         redoStack.addLast(action);
         // Cap: cannot exceed the history limit (you can't undo more than you recorded).
-        if (redoStack.size() > 100) redoStack.removeFirst();
+        if (redoStack.size() > UNDO_LIMIT) redoStack.removeFirst();
         isUndoRedo = true;
         try {
             switch (action.type) {
-                case STROKE:       redrawAll(); break;
+                case STROKE:
+                    // Undo is LIFO, so this is always the last remaining stroke.
+                    liveStrokes.remove(liveStrokes.size() - 1);
+                    redrawAll();
+                    break;
                 case SHAPE_ADD:    silentRemoveShape(action.shape.getId()); break;
                 case SHAPE_UPDATE: silentUpdateShape(action.oldShape); break;
                 case SHAPE_REMOVE: silentAddShape(action.shape); break;
@@ -1140,11 +1149,14 @@ public class WhiteboardPane extends StackPane {
         if (redoStack.isEmpty()) return null;
         BoardAction action = redoStack.removeLast();
         history.addLast(action);
-        if (history.size() > 100) history.removeFirst();
+        if (history.size() > UNDO_LIMIT) history.removeFirst();
         isUndoRedo = true;
         try {
             switch (action.type) {
-                case STROKE:       drawStrokeOnly(action.stroke); break;
+                case STROKE:
+                    liveStrokes.add(action.stroke);
+                    drawStrokeOnly(action.stroke);
+                    break;
                 case SHAPE_ADD:    silentAddShape(action.shape); break;
                 case SHAPE_UPDATE: silentUpdateShape(action.shape); break;
                 case SHAPE_REMOVE: silentRemoveShape(action.shape.getId()); break;
@@ -1186,9 +1198,7 @@ public class WhiteboardPane extends StackPane {
         }
         annGc.clearRect(0, 0, getCanvasW(), getCanvasH());
         annGc.beginPath();
-        for (BoardAction a : history) {
-            if (a.type == BoardAction.Type.STROKE) drawStrokeOnly(a.stroke);
-        }
+        for (StrokeData stroke : liveStrokes) drawStrokeOnly(stroke);
     }
 
     public void setCanvasSize(double w, double h) {

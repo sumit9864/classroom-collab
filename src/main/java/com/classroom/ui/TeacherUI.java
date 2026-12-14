@@ -299,9 +299,11 @@ public class TeacherUI {
                 server.broadcast(new Message(type, stroke, "Teacher"));
             }
         });
+        // Keep shape creation, resizing and deletion on the same FIFO for both panes.
+        // WhiteboardPane throttles drag events. The preview queue can overtake SHAPE_ADD.
         whiteboardPane.setShapeCallbacks(
                 shape -> { if (server != null) server.broadcast(new Message(MessageType.SHAPE_ADD, shape, "Teacher")); },
-                shape -> { if (server != null) server.broadcastLatest("SHAPE_UPDATE_" + shape.getId(), new Message(MessageType.SHAPE_UPDATE, shape, "Teacher")); },
+                shape -> { if (server != null) server.broadcast(new Message(MessageType.SHAPE_UPDATE, shape, "Teacher")); },
                 id    -> { if (server != null) server.broadcast(new Message(MessageType.SHAPE_REMOVE, id, "Teacher")); }
         );
         whiteboardPane.setStrokeProgressCallback(stroke -> {
@@ -318,7 +320,7 @@ public class TeacherUI {
         });
         pptWhiteboardPane.setShapeCallbacks(
                 shape -> { if (server != null) server.broadcast(new Message(MessageType.SHAPE_ADD, shape, "Teacher_PPT")); },
-                shape -> { if (server != null) server.broadcastLatest("SHAPE_UPDATE_" + shape.getId(), new Message(MessageType.SHAPE_UPDATE, shape, "Teacher_PPT")); },
+                shape -> { if (server != null) server.broadcast(new Message(MessageType.SHAPE_UPDATE, shape, "Teacher_PPT")); },
                 id    -> { if (server != null) server.broadcast(new Message(MessageType.SHAPE_REMOVE, id, "Teacher_PPT")); }
         );
         pptWhiteboardPane.setTransparentBackground(true);
