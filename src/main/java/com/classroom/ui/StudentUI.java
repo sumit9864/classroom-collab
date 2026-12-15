@@ -289,9 +289,9 @@ public class StudentUI {
         lineNumbers.setStyle(CODE_NUMS_LIGHT);
 
         codeViewer.textProperty().addListener((obs, old, text) -> {
-            String[] lines = text.split("\n", -1);
+            int lines = codeViewer.getParagraphs().size();
             StringBuilder sb = new StringBuilder();
-            for (int i = 1; i <= lines.length; i++) { if (i > 1) sb.append("\n"); sb.append(i); }
+            for (int i = 1; i <= lines; i++) { if (i > 1) sb.append("\n"); sb.append(i); }
             lineNumbers.setText(sb.toString());
         });
 
@@ -334,7 +334,9 @@ public class StudentUI {
         
         tabPane.getSelectionModel().selectedItemProperty().addListener((obs, oldTab, newTab) -> {
             if (forcedTabIndex != -1 && tabPane.getSelectionModel().getSelectedIndex() != forcedTabIndex) {
-                javafx.application.Platform.runLater(() -> tabPane.getSelectionModel().select(forcedTabIndex));
+                Platform.runLater(() -> {
+                    if (forcedTabIndex >= 0) tabPane.getSelectionModel().select(forcedTabIndex);
+                });
             }
         });
 
@@ -790,7 +792,6 @@ public class StudentUI {
                     javafx.scene.Group overlayGroup = new javafx.scene.Group(pptWhiteboardPane);
                     pptSlidePanel.getChildren().addAll(pptImageView, overlayGroup);
                 }
-
                 break;
 
             // ── Code Sharing ───────────────────────────────────────────────
@@ -813,6 +814,7 @@ public class StudentUI {
             // ── Tab Sync (Phase 6) ─────────────────────────────────────────
             case TAB_SWITCH:
                 int tabIndex = (Integer) msg.getPayload();
+                if (tabIndex < -1 || tabIndex >= tabPane.getTabs().size()) break;
                 forcedTabIndex = tabIndex;
                 if (tabIndex != -1) {
                     tabPane.getSelectionModel().select(tabIndex);

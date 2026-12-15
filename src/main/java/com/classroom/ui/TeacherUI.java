@@ -589,9 +589,9 @@ public class TeacherUI {
         lineNumbers.setStyle(CODE_NUMS_LIGHT);
 
         codeEditor.textProperty().addListener((obs, old, text) -> {
-            String[] lines = text.split("\n", -1);
+            int lines = codeEditor.getParagraphs().size();
             StringBuilder sb = new StringBuilder();
-            for (int i = 1; i <= lines.length; i++) { if (i > 1) sb.append("\n"); sb.append(i); }
+            for (int i = 1; i <= lines; i++) { if (i > 1) sb.append("\n"); sb.append(i); }
             lineNumbers.setText(sb.toString());
         });
 
@@ -606,7 +606,7 @@ public class TeacherUI {
         codeEditor.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
             if (e.getCode() == javafx.scene.input.KeyCode.TAB) {
                 e.consume();
-                codeEditor.insertText(codeEditor.getCaretPosition(), "    ");
+                codeEditor.replaceSelection("    ");
             }
         });
 
@@ -614,18 +614,18 @@ public class TeacherUI {
         codeShareDebounce.setOnFinished(evt -> {
             if (server == null) return;
             String code = codeEditor.getText();
-            if (code == null || code.isBlank()) return;
             server.broadcast(new Message(MessageType.CODE_SHARE, new CodeData(code, "Plain Text"), "Teacher"));
             codeStatusLabel.setText("Last synced: " + java.time.LocalTime.now().withNano(0));
-            codeStatusLabel.getStyleClass().setAll("text-success");
+            codeStatusLabel.getStyleClass().setAll("label", "text-success");
         });
         codeEditor.textProperty().addListener((obs, oldVal, newVal) -> codeShareDebounce.playFromStart());
 
         clearCodeBtn.setOnAction(e -> {
             codeEditor.clear();
+            codeShareDebounce.stop();
             if (server != null) server.broadcast(new Message(MessageType.CODE_SHARE, new CodeData("", "Plain Text"), "Teacher"));
             codeStatusLabel.setText("Code cleared");
-            codeStatusLabel.getStyleClass().setAll("text-error");
+            codeStatusLabel.getStyleClass().setAll("label", "text-error");
         });
 
         VBox codePanel = new VBox(codeControls, codeArea);
@@ -662,6 +662,9 @@ public class TeacherUI {
         // ── PPT SERVICE ────────────────────────────────────────────────────
         pptService = new PptService();
         if (server != null) {
+            server.setTabStateSupplier(() -> syncTabsBtn.isSelected()
+                    ? new Message(MessageType.TAB_SWITCH, tabPane.getSelectionModel().getSelectedIndex(), "Teacher")
+                    : null);
             server.setPptStateSupplier(() ->
                     pptService.isLoaded() ? new Message(MessageType.PPT_SLIDE, pptService.getCurrentSlideData(), "Teacher") : null);
             server.setCodeStateSupplier(() -> {

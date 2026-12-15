@@ -2,7 +2,6 @@ package com.classroom.server;
 
 import com.classroom.model.Message;
 import com.classroom.model.MessageType;
-import com.classroom.util.NetworkUtil;
 import javafx.application.Platform;
 import java.io.IOException;
 import java.net.BindException;
@@ -10,15 +9,12 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 public class TeacherServer {
@@ -34,9 +30,7 @@ public class TeacherServer {
     /**
      * Capacity of the high-priority general dispatch queue.
      * Covers all non-file messages: strokes, shapes, code, PPT nav, heartbeat, undo/redo.
-     * 300 messages at ~1 KB average = ~300 KB peak queue RAM — negligible.
-     * If the queue fills (e.g., extremely rapid code updates with 0 students reading),
-     * broadcast() silently drops the message (offer() returns false) rather than OOM.
+     * A full queue is logged. The JavaFX application thread must never wait for I/O.
      */
     public static final int MAX_DISPATCH_QUEUE = 300;
 
@@ -50,6 +44,9 @@ public class TeacherServer {
     public static final int MAX_FILE_CHUNK_QUEUE = 200;
 
     private final int port;
+    private final java.util.Set<ClientHandler> sessions = ConcurrentHashMap.newKeySet();
+    private Supplier<Message> tabStateSupplier;
+    public void setTabStateSupplier(Supplier<Message> supplier) { tabStateSupplier = supplier; }
     private ServerSocket serverSocket;
     private final List<ClientHandler> clients;  // synchronized list
     private volatile boolean running;
@@ -65,7 +62,7 @@ public class TeacherServer {
      * heartbeat, undo/redo). Bounded to prevent OOM from runaway producers.
      * broadcast() uses non-blocking offer() — drops silently if full (extremely rare).
      */
-    private final LinkedBlockingQueue<Message> dispatchQueue =
+    private final LinkedBlockingQueue<Runnable> dispatchQueue =
             new LinkedBlockingQueue<>(MAX_DISPATCH_QUEUE);
 
     /**
@@ -88,7 +85,7 @@ public class TeacherServer {
     private final java.util.concurrent.Semaphore dispatchSignal =
             new java.util.concurrent.Semaphore(0);
 
-    private final ConcurrentHashMap<String, AtomicReference<Message>> latestProgressMap =
+    private final ConcurrentHashMap<String, Message> latestProgressMap =
             new ConcurrentHashMap<>();
 
     private Thread dispatchThread;
@@ -146,15 +143,23 @@ public class TeacherServer {
         }
         running = true;
         Thread acceptThread = new Thread(() -> {
-            System.out.println("[TeacherServer] Listening on port " + port
+            System.out.println("[TeacherServer] Listening on port " + getPort()
                     + " (max clients: " + MAX_HANDLER_THREADS + ")");
             while (running) {
                 try {
                     Socket clientSocket = serverSocket.accept();
-                    // Submit to the bounded pool — replaces raw Thread spawning.
-                    // If the pool is at capacity the new Runnable queues internally;
-                    // it does NOT block this accept-loop thread.
-                    handlerPool.submit(new ClientHandler(clientSocket, this));
+                    ClientHandler handler = new ClientHandler(clientSocket, this);
+                    if (!running || sessions.size() >= MAX_HANDLER_THREADS) {
+                        handler.shutdown();
+                        continue;
+                    }
+                    sessions.add(handler);
+                    try {
+                        handlerPool.execute(handler);
+                    } catch (java.util.concurrent.RejectedExecutionException stopped) {
+                        sessions.remove(handler);
+                        handler.shutdown();
+                    }
                 } catch (IOException e) {
                     if (running) {
                         System.err.println("[TeacherServer] Accept error: " + e.getMessage());
@@ -166,10 +171,9 @@ public class TeacherServer {
         acceptThread.start();
 
         dispatchThread = new Thread(() -> {
-            while (running || !dispatchQueue.isEmpty() || !fileChunkQueue.isEmpty()) {
+            while (running) {
                 // Wait for a signal that something was enqueued (sub-ms wake latency).
-                // tryAcquire drains any permits released while we were working, then
-                // blocks up to 5ms so we don't spin 100% CPU when queues are empty.
+                // The timeout also allows file delivery to resume as clients drain.
                 try {
                     dispatchSignal.tryAcquire(5, TimeUnit.MILLISECONDS);
                 } catch (InterruptedException ie) {
@@ -177,34 +181,25 @@ public class TeacherServer {
                     break;
                 }
 
-                // Priority 1: drain all pending latest-value progress messages.
-                // These are always high-priority (stroke/shape drag previews).
-                Iterator<Map.Entry<String, AtomicReference<Message>>> it =
-                        latestProgressMap.entrySet().iterator();
-                while (it.hasNext()) {
-                    Map.Entry<String, AtomicReference<Message>> entry = it.next();
-                    Message m = entry.getValue().getAndSet(null);
-                    if (m != null) {
-                        doSendAll(m);
-                    } else {
-                        it.remove(); // prune permanently-empty entries
+                // Atomically claim the newest preview without discarding a concurrent update.
+                for (String key : latestProgressMap.keySet()) {
+                    Message preview = latestProgressMap.remove(key);
+                    if (preview != null) doSendAll(preview);
+                }
+                Runnable event;
+                while ((event = dispatchQueue.poll()) != null) event.run();
+
+                // Leave room for drawing messages while file traffic is heavy.
+                if (!fileChunkQueue.isEmpty()) {
+                    boolean ready;
+                    synchronized (clients) {
+                        ready = clients.stream().allMatch(ClientHandler::canAcceptFileData);
+                    }
+                    if (ready) {
+                        Message chunk = fileChunkQueue.poll();
+                        if (chunk != null) doSendAll(chunk);
                     }
                 }
-
-                // Priority 2: drain all pending high-priority general messages.
-                // poll() is non-blocking so we empty the queue in one pass without
-                // blocking on an empty queue; control falls to Priority 3 immediately.
-                Message msg;
-                while ((msg = dispatchQueue.poll()) != null) {
-                    doSendAll(msg);
-                }
-
-                // Priority 3: send ONE file chunk (low priority).
-                // Sending one per loop cycle interleaves file chunks with whiteboard
-                // messages so stroke/shape updates are never fully starved by a
-                // large file transfer.
-                Message chunk = fileChunkQueue.poll();
-                if (chunk != null) doSendAll(chunk);
             }
         });
         dispatchThread.setDaemon(true);
@@ -229,31 +224,22 @@ public class TeacherServer {
         heartbeatThread.start();
     }
 
-    /**
-     * Gracefully shuts down the server.
-     * Sends DISCONNECT synchronously BEFORE interrupting the dispatch thread,
-     * so all connected students receive the message before the thread exits.
-     */
-    public void stop() {
+    /** Release the listening socket immediately, then let each writer finish its own session. */
+    public synchronized void stop() {
+        if (!running) return;
         running = false;
-        // Shut down all per-client send threads BEFORE interrupting dispatch,
-        // so the DISCONNECT message can still be distributed.
-        doSendAll(new Message(MessageType.DISCONNECT, null, "Teacher"));
-        // Now shut down each client's send thread
-        synchronized (clients) {
-            for (ClientHandler c : clients) {
-                c.shutdown();
-            }
-        }
-        if (dispatchThread  != null) dispatchThread.interrupt();
-        if (heartbeatThread != null) heartbeatThread.interrupt();
         try {
-            if (serverSocket != null && !serverSocket.isClosed()) {
-                serverSocket.close();
-            }
+            if (serverSocket != null) serverSocket.close();
         } catch (IOException e) {
             System.err.println("[TeacherServer] Error closing server socket: " + e.getMessage());
         }
+        if (dispatchThread != null) dispatchThread.interrupt();
+        if (heartbeatThread != null) heartbeatThread.interrupt();
+        handlerPool.shutdown();
+        sessions.forEach(ClientHandler::endSession);
+        dispatchQueue.clear();
+        fileChunkQueue.clear();
+        latestProgressMap.clear();
     }
 
     /**
@@ -275,6 +261,7 @@ public class TeacherServer {
         }
         List<ClientHandler> failed = new ArrayList<>();
         for (ClientHandler client : snapshot) {
+            if (!client.isActive()) continue;
             boolean accepted = client.enqueue(msg);
             if (!accepted) {
                 System.err.println("[TeacherServer] Send queue full for "
@@ -295,8 +282,14 @@ public class TeacherServer {
      * Releases the dispatch semaphore so the dispatch thread wakes immediately.
      */
     public void broadcast(Message msg) {
-        dispatchQueue.offer(msg);
-        dispatchSignal.release();
+        if (!running) return;
+        switch (msg.getType()) {
+            case WHITEBOARD_STROKE, ANNOTATION_STROKE, WHITEBOARD_CLEAR, ANNOTATION_CLEAR, FULL_STATE, UNDO, REDO ->
+                latestProgressMap.remove("STROKE_PROGRESS_" + msg.getSenderName());
+            default -> { }
+        }
+        if (dispatchQueue.offer(() -> doSendAll(msg))) dispatchSignal.release();
+        else System.err.println("[TeacherServer] Dispatch queue full: " + msg.getType());
     }
 
     /**
@@ -324,9 +317,8 @@ public class TeacherServer {
      * @param msg The message to send.
      */
     public void broadcastLatest(String key, Message msg) {
-        latestProgressMap
-            .computeIfAbsent(key, k -> new AtomicReference<>())
-            .set(msg);
+        if (!running) return;
+        latestProgressMap.put(key, msg);
         dispatchSignal.release();
     }
 
@@ -335,51 +327,42 @@ public class TeacherServer {
      * Sends a full-state snapshot ONLY to this new client, then broadcasts the updated student list.
      */
     public void addClient(ClientHandler handler) {
-        // 1. Send whiteboard full state to this student only (via per-client queue)
-        if (stateSupplier != null) {
+        // Capture every tab on the FX thread, then enqueue registration between the
+        // preceding and following edits. A late join must not replay an edit twice.
+        Platform.runLater(() -> {
+            if (!running || !handler.isActive()) return;
+            List<Message> initial = new ArrayList<>();
             try {
-                Message stateMsg = stateSupplier.get();
-                if (stateMsg != null) handler.enqueue(stateMsg);
-            } catch (Exception e) {
-                System.err.println("[TeacherServer] Failed to send whiteboard state to " + handler.getStudentName() + ": " + e.getMessage());
+                collect(initial, stateSupplier);
+                collect(initial, pptStateSupplier);
+                collect(initial, pptWhiteboardStateSupplier);
+                collect(initial, codeStateSupplier);
+                collect(initial, tabStateSupplier);
+            } catch (RuntimeException ex) {
+                System.err.println("[TeacherServer] Session snapshot failed: " + ex.getMessage());
+                handler.shutdown();
+                return;
             }
-        }
+            boolean queued = dispatchQueue.offer(() -> {
+                synchronized (clients) {
+                    if (!running || !handler.isActive()) return;
+                    for (Message msg : initial) {
+                        if (!handler.enqueue(msg)) { handler.shutdown(); return; }
+                    }
+                    clients.add(handler);
+                }
+                broadcastStudentList();
+                Platform.runLater(onClientListChanged);
+            });
+            if (queued) dispatchSignal.release();
+            else handler.shutdown();
+        });
+    }
 
-        // 2. Send current PPT slide to this student only
-        if (pptStateSupplier != null) {
-            try {
-                Message pptMsg = pptStateSupplier.get();
-                if (pptMsg != null) handler.enqueue(pptMsg);
-            } catch (Exception e) {
-                System.err.println("[TeacherServer] Failed to send PPT state to " + handler.getStudentName() + ": " + e.getMessage());
-            }
-        }
-
-        // 3. Send PPT whiteboard full state to this student only
-        if (pptWhiteboardStateSupplier != null) {
-            try {
-                Message pptFullStateMsg = pptWhiteboardStateSupplier.get();
-                if (pptFullStateMsg != null) handler.enqueue(pptFullStateMsg);
-            } catch (Exception e) {
-                System.err.println("[TeacherServer] Failed to send PPT whiteboard state to " + handler.getStudentName() + ": " + e.getMessage());
-            }
-        }
-
-        // 4. Send last shared code snippet to this student only
-        if (codeStateSupplier != null) {
-            try {
-                Message codeMsg = codeStateSupplier.get();
-                if (codeMsg != null) handler.enqueue(codeMsg);
-            } catch (Exception e) {
-                System.err.println("[TeacherServer] Failed to send code state to "
-                        + handler.getStudentName() + ": " + e.getMessage());
-            }
-        }
-
-        // 5. Add to broadcast list and notify UI (existing)
-        clients.add(handler);
-        broadcastStudentList();
-        Platform.runLater(onClientListChanged);
+    private static void collect(List<Message> messages, Supplier<Message> supplier) {
+        if (supplier == null) return;
+        Message message = supplier.get();
+        if (message != null) messages.add(message);
     }
 
     /**
@@ -387,7 +370,8 @@ public class TeacherServer {
      * then broadcasts the updated student list and notifies the UI.
      */
     public void removeClient(ClientHandler handler) {
-        clients.remove(handler);
+        sessions.remove(handler);
+        if (!clients.remove(handler) || !running) return;
         broadcastStudentList();
         Platform.runLater(onClientListChanged);
     }
@@ -414,5 +398,5 @@ public class TeacherServer {
     }
 
     /** Returns the port this server is listening on. */
-    public int getPort() { return port; }
+    public int getPort() { return serverSocket == null ? port : serverSocket.getLocalPort(); }
 }

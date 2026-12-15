@@ -4,17 +4,21 @@ import com.classroom.ui.LoginScreen;
 import javafx.application.Application;
 import javafx.stage.Stage;
 
-public class Main extends Application {
-
-    @Override
-    public void start(Stage primaryStage) {
-        primaryStage.setTitle("Classroom Collaboration");
-        primaryStage.setScene(new LoginScreen().buildScene(primaryStage));
-        primaryStage.setMaximized(true);
-        primaryStage.show();
-    }
+/** Plain main class so java -jar can load the JavaFX runtime bundled by Maven Shade. */
+public final class Main {
+    private Main() {}
 
     public static void main(String[] args) {
-        launch(args);
+        Application.launch(Desktop.class, args);
+    }
+
+    public static final class Desktop extends Application {
+        @Override
+        public void start(Stage stage) {
+            stage.setTitle("Classroom Collaboration");
+            stage.setScene(new LoginScreen().buildScene(stage));
+            stage.setMaximized(true);
+            stage.show();
+        }
     }
 }

@@ -27,6 +27,25 @@ public class ClientHandler implements Runnable {
     private ObjectInputStream in;
     private String studentName;
     private volatile boolean active = true;
+    private volatile boolean ending;
+
+    boolean isActive() { return active && !ending; }
+    // Only the dispatcher reads this timestamp. Give a slow connection a grace
+    // period instead of dropping a chunk or stalling all file transfers indefinitely.
+    private long congestedSince;
+    boolean canAcceptFileData() {
+        if (sendQueue.remainingCapacity() > 16 || !isActive()) {
+            congestedSince = 0;
+            return true;
+        }
+        long now = System.nanoTime();
+        if (congestedSince == 0) congestedSince = now;
+        if (now - congestedSince > java.util.concurrent.TimeUnit.SECONDS.toNanos(15)) {
+            shutdown();
+            return true;
+        }
+        return false;
+    }
 
     /**
      * Per-client outbound message queue. The dispatch thread (and addClient state sync)
@@ -38,37 +57,37 @@ public class ClientHandler implements Runnable {
             new LinkedBlockingQueue<>(SEND_QUEUE_CAPACITY);
 
     /**
-     * Daemon thread that drains {@link #sendQueue} and writes each message to this
-     * client's OOS. Created and started in the constructor after streams are initialised.
-     * Exits when {@link #shutdown()} poisons the queue or on any write exception.
+     * Writer thread that drains {@link #sendQueue} and writes each message to this
+     * client's OOS. Started after the join request has been accepted.
+     * Exits on disconnect, shutdown or write failure.
      */
     private Thread sendThread;
 
     public ClientHandler(Socket socket, TeacherServer server) {
         this.socket = socket;
         this.server = server;
-        try {
-            // Create OOS first, then OIS — critical ordering to avoid deadlock
-            this.out = NetworkUtil.createOutputStream(socket);
-            this.in  = NetworkUtil.createInputStream(socket);
-        } catch (IOException e) {
-            System.err.println("[ClientHandler] Stream init error: " + e.getMessage());
-        }
     }
 
     @Override
     public void run() {
         try {
+            // Perform the bounded handshake on a worker, never in the accept loop.
+            socket.setSoTimeout(5000);
+            out = NetworkUtil.createOutputStream(socket);
+            in = NetworkUtil.createInputStream(socket);
             // First message must be AUTH_REQUEST
             Message authMsg = NetworkUtil.readMessage(in);
             if (authMsg == null || authMsg.getType() != MessageType.AUTH_REQUEST) {
                 System.err.println("[ClientHandler] Expected AUTH_REQUEST, got: "
                         + (authMsg != null ? authMsg.getType() : "null"));
-                closeStreams();
                 return;
             }
 
             studentName = authMsg.getSenderName();
+            if (studentName == null || studentName.isBlank()) return;
+            studentName = studentName.trim();
+            if ("Teacher".equalsIgnoreCase(studentName) || "Teacher_PPT".equalsIgnoreCase(studentName)) return;
+            socket.setSoTimeout(0);
             System.out.println("[ClientHandler] AUTH_REQUEST from: " + studentName);
 
             // Start the per-client send thread BEFORE sending AUTH_SUCCESS so that
@@ -87,11 +106,12 @@ public class ClientHandler implements Runnable {
                 }
                 handle(msg);
             }
+        } catch (IOException ex) {
+            if (active) System.err.println("[ClientHandler] Join failed: " + ex.getMessage());
         } finally {
             shutdown();
             server.removeClient(this);
-            closeStreams();
-            System.out.println("[ClientHandler] " + studentName + " disconnected.");
+            if (studentName != null) System.out.println("[ClientHandler] " + studentName + " disconnected.");
         }
     }
 
@@ -99,12 +119,12 @@ public class ClientHandler implements Runnable {
      * Enqueues a message for delivery to this student.
      * Non-blocking — returns true if the message was accepted, false if the queue is full.
      * Called from:
-     *   - The dispatch thread (doSendAll → distributeToAll)
-     *   - The ClientHandler pool thread during addClient() state sync
+     *   - The dispatch thread (broadcasts and initial state sync)
+     *   - The ClientHandler pool thread during the handshake
      * Both callers are safe because LinkedBlockingQueue.offer() is thread-safe.
      */
     public boolean enqueue(Message msg) {
-        return sendQueue.offer(msg);
+        return active && !ending && sendQueue.offer(msg);
     }
 
     public String getStudentName() {
@@ -141,43 +161,37 @@ public class ClientHandler implements Runnable {
         sendThread = new Thread(() -> {
             try {
                 while (active) {
-                    Message msg = sendQueue.take(); // blocks until a message arrives
-                    if (msg.getType() == null) break; // poison pill — shutdown()
-                    try {
-                        NetworkUtil.sendMessage(out, msg);
-                    } catch (Exception e) {
-                        System.err.println("[ClientHandler] sendThread write error for "
-                                + studentName + ": " + e.getMessage());
-                        active = false;
-                        break;
-                    }
+                    Message msg = sendQueue.take();
+                    if (!NetworkUtil.sendMessage(out, msg) || msg.getType() == MessageType.DISCONNECT) break;
                 }
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
+            } finally {
+                shutdown();
             }
-        }, "send-" + (studentName != null ? studentName : "pending"));
-        sendThread.setDaemon(true);
+        }, "send-" + studentName);
+        // Keep the last DISCONNECT writer alive briefly as the stage closes.
+        // endSession() bounds this with a two-second socket-close deadline.
+        sendThread.setDaemon(false);
         sendThread.start();
     }
 
-    /**
-     * Gracefully stops the send thread by interrupting it.
-     * Called from the run() finally block and from TeacherServer.stop().
-     */
-    public void shutdown() {
-        active = false;
-        if (sendThread != null) {
-            sendThread.interrupt();
+    /** Let the one writer flush DISCONNECT, with a deadline for stalled peers. */
+    void endSession() {
+        ending = true;
+        if (sendThread == null || !active) {
+            shutdown();
+            return;
         }
+        sendQueue.clear();
+        sendQueue.offer(new Message(MessageType.DISCONNECT, null, "Teacher"));
+        java.util.concurrent.CompletableFuture.delayedExecutor(2, java.util.concurrent.TimeUnit.SECONDS)
+                .execute(this::shutdown);
     }
 
-    private void closeStreams() {
-        try {
-            if (in  != null) in.close();
-            if (out != null) out.close();
-            if (socket != null && !socket.isClosed()) socket.close();
-        } catch (IOException e) {
-            System.err.println("[ClientHandler] Close error: " + e.getMessage());
-        }
+    public void shutdown() {
+        active = false;
+        try { socket.close(); } catch (IOException ignored) { }
+        if (sendThread != null && sendThread != Thread.currentThread()) sendThread.interrupt();
     }
 }

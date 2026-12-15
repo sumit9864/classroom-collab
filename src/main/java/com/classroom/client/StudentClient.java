@@ -20,6 +20,8 @@ public class StudentClient {
     private ObjectOutputStream out;
     private ObjectInputStream in;
     private volatile boolean running;
+    // Limit large file buffers awaiting the JavaFX event loop.
+    private final java.util.concurrent.Semaphore fileSlots = new java.util.concurrent.Semaphore(16);
     private Runnable onDisconnectCallback; // called on FX thread when server drops unexpectedly
     private final Consumer<Message> onMessageReceived; // UI callback
 
@@ -37,28 +39,33 @@ public class StudentClient {
      * Throws IOException if the connection or authentication fails.
      */
     public void connect() throws Exception {
+        connect(null);
+    }
+
+    /** Queue the UI setup first, before the listener can deliver a snapshot. */
+    public void connect(Runnable onReady) throws IOException {
         socket = new Socket();
-        socket.connect(new InetSocketAddress(host, port), 5000); // 5-second timeout
-
-        // Create OOS first, then OIS — critical ordering
-        out = NetworkUtil.createOutputStream(socket);
-        in  = NetworkUtil.createInputStream(socket);
-
-        // Send AUTH_REQUEST
-        NetworkUtil.sendMessage(out,
-                new Message(MessageType.AUTH_REQUEST, null, studentName));
-
-        // Expect AUTH_SUCCESS
-        Message response = NetworkUtil.readMessage(in);
-        if (response == null || response.getType() != MessageType.AUTH_SUCCESS) {
+        try {
+            socket.connect(new InetSocketAddress(host, port), 5000);
+            socket.setSoTimeout(5000);
+            out = NetworkUtil.createOutputStream(socket);
+            in = NetworkUtil.createInputStream(socket);
+            if (!NetworkUtil.sendMessage(out, new Message(MessageType.AUTH_REQUEST, null, studentName))) {
+                throw new IOException("Unable to send join request.");
+            }
+            Message response = NetworkUtil.readMessage(in);
+            if (response == null || response.getType() != MessageType.AUTH_SUCCESS) {
+                throw new IOException("The teacher did not accept the join request.");
+            }
+            socket.setSoTimeout(0);
+            running = true;
+            if (onReady != null) Platform.runLater(onReady);
+            startListenerThread();
+        } catch (IOException | RuntimeException ex) {
+            running = false;
             closeStreams();
-            throw new Exception("Authentication failed: server rejected the join request.");
+            throw ex;
         }
-
-        running = true;
-        startListenerThread();
-        System.out.println("[StudentClient] Connected as '" + studentName
-                + "' to " + host + ":" + port);
     }
 
     /**
@@ -70,18 +77,27 @@ public class StudentClient {
             while (running) {
                 Message msg = NetworkUtil.readMessage(in);
                 if (msg == null) {
-                    // Server closed or error — capture running state BEFORE disconnect()
-                    boolean wasRunning = running;
-                    disconnect();
-                    if (wasRunning && onDisconnectCallback != null) {
-                        Platform.runLater(onDisconnectCallback);
-                    }
+                    boolean notify = running;
+                    running = false;
+                    closeStreams();
+                    if (notify) Platform.runLater(() -> {
+                        if (onDisconnectCallback != null) onDisconnectCallback.run();
+                    });
                     break;
                 }
                 if (msg.getType() == MessageType.DISCONNECT) {
-                    running = false; // Expected disconnect: prevent onDisconnectCallback from firing
+                    running = false;
+                    closeStreams();
                 }
-                Platform.runLater(() -> onMessageReceived.accept(msg));
+                if (msg.getType() == MessageType.FILE_CHUNK) {
+                    fileSlots.acquireUninterruptibly();
+                    Platform.runLater(() -> {
+                        try { onMessageReceived.accept(msg); }
+                        finally { fileSlots.release(); }
+                    });
+                } else {
+                    Platform.runLater(() -> onMessageReceived.accept(msg));
+                }
             }
         });
         listener.setDaemon(true);
@@ -117,12 +133,9 @@ public class StudentClient {
     }
 
     private void closeStreams() {
+        // Closing the socket also wakes a blocked reader and releases both streams.
         try {
-            if (in     != null) in.close();
-            if (out    != null) out.close();
-            if (socket != null && !socket.isClosed()) socket.close();
-        } catch (IOException e) {
-            System.err.println("[StudentClient] Close error: " + e.getMessage());
-        }
+            if (socket != null) socket.close();
+        } catch (IOException ignored) { }
     }
 }

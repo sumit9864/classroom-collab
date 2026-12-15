@@ -11,13 +11,14 @@ public class NetworkUtil {
      * Calls reset() first to prevent stale object cache issues.
      * Flushes after write.
      */
-    public static void sendMessage(ObjectOutputStream out, Message msg) {
+    public static boolean sendMessage(ObjectOutputStream out, Message msg) {
         try {
             out.reset();
             out.writeObject(msg);
             out.flush();
+            return true;
         } catch (IOException e) {
-            System.err.println("[NetworkUtil] sendMessage error: " + e.getMessage());
+            return false;
         }
     }
 
@@ -28,7 +29,8 @@ public class NetworkUtil {
      */
     public static Message readMessage(ObjectInputStream in) {
         try {
-            return (Message) in.readObject();
+            Object value = in.readObject();
+            return value instanceof Message message && message.getType() != null ? message : null;
         } catch (EOFException | java.net.SocketException e) {
             // Normal: connection closed
             return null;

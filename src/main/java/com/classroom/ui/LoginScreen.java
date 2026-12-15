@@ -2,6 +2,7 @@ package com.classroom.ui;
 
 import com.classroom.client.StudentClient;
 import com.classroom.server.TeacherServer;
+import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
@@ -131,7 +132,9 @@ public class LoginScreen {
         root.getStyleClass().add("login-bg");
         root.setPadding(new Insets(40));
 
-        Scene scene = new Scene(root, 500, 560);
+        // The same stage hosts both roles. Start wide enough for their toolbars
+        // so applying a minimum width on login doesn't request a width-only GTK resize.
+        Scene scene = new Scene(root, 900, 600);
         scene.getStylesheets().add(
                 getClass().getResource("/theme-light.css").toExternalForm());
         return scene;
@@ -194,13 +197,24 @@ public class LoginScreen {
         StudentUI studentUI = new StudentUI(primaryStage, null);
         StudentClient client = new StudentClient(ip, port, name, studentUI::handleMessage);
         studentUI.setClient(client);
-        try {
-            client.connect();
-        } catch (Exception ex) {
-            showError("Connection Failed", ex.getMessage());
-            return;
-        }
-        studentUI.show();
+        // An unavailable teacher must not freeze the JavaFX event loop.
+        var login = primaryStage.getScene().getRoot();
+        login.setDisable(true);
+        Thread join = new Thread(() -> {
+            try {
+                client.connect(() -> {
+                    if (primaryStage.isShowing()) studentUI.show();
+                    else client.disconnect();
+                });
+            } catch (Exception ex) {
+                Platform.runLater(() -> {
+                    login.setDisable(false);
+                    if (primaryStage.isShowing()) showError("Connection Failed", ex.getMessage());
+                });
+            }
+        }, "classroom-join");
+        join.setDaemon(true);
+        join.start();
     }
 
     // ── Error Dialog ───────────────────────────────────────────────────────
