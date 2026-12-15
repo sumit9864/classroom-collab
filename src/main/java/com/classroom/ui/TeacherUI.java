@@ -116,6 +116,12 @@ public class TeacherUI {
     }
 
     // Phase 5 — File sharing UI refs
+    private final java.util.concurrent.ExecutorService fileSender =
+            java.util.concurrent.Executors.newFixedThreadPool(2, task -> {
+                Thread worker = new Thread(task, "file-sender");
+                worker.setDaemon(true);
+                return worker;
+            });
     private VBox  fileListBox;       // holds one HBox per file transfer
     private Label fileEmptyLabel;    // shown when no files have been shared yet
     private boolean fileTabHasItems = false;
@@ -249,11 +255,7 @@ public class TeacherUI {
 
         Button stopButton = new Button("Stop Session");
         stopButton.getStyleClass().add("btn-danger");
-        stopButton.setOnAction(e -> {
-            if (pptService != null) pptService.shutdown();
-            if (server != null) server.stop();
-            stage.close();
-        });
+        stopButton.setOnAction(e -> stage.close());
 
         ToggleButton syncTabsBtn = new ToggleButton("🔓 Lock Tabs");
         syncTabsBtn.getStyleClass().add("btn-sync");
@@ -753,7 +755,9 @@ public class TeacherUI {
             );
         });
 
-        stage.setOnCloseRequest(e -> {
+        stage.setOnHidden(e -> {
+            codeShareDebounce.stop();
+            fileSender.shutdownNow();
             if (pptService != null) pptService.shutdown();
             if (server != null) server.stop();
         });
@@ -884,9 +888,7 @@ public class TeacherUI {
                 if (result.isEmpty() || result.get() != ButtonType.OK) return;
             }
 
-            // Launch one independent background thread per valid file.
-            // Each sendFileAsync() call is self-contained — parallel sends are safe
-            // because every transfer has a unique transferId and its own progress row.
+            // Limit parallel readers so a large selection cannot spawn hundreds of threads.
             for (File f : valid) {
                 sendFileAsync(f);
             }
@@ -897,22 +899,12 @@ public class TeacherUI {
         return tab;
     }
 
-    /**
-     * Reads the file in 256 KB chunks on a background thread and enqueues
-     * FILE_SHARE_START → FILE_CHUNK × N → FILE_SHARE_COMPLETE messages.
-     *
-     * FILE_SHARE_START and FILE_SHARE_COMPLETE use server.broadcast() (high-priority queue).
-     * FILE_CHUNK uses server.broadcastFileChunk() (low-priority, BLOCKING queue) so the
-     * sender thread stalls on disk reads when the file chunk queue fills, preventing OOM
-     * during concurrent large-file transfers. This is safe here because this method always
-     * runs on a background thread, never the FX thread.
-     */
+    /** Metadata, chunks and completion must all travel on the same ordered queue. */
     private void sendFileAsync(File file) {
         String transferId = UUID.randomUUID().toString();
         String fileName   = file.getName();
         long   fileSize   = file.length();
-        int    totalChunks = (int) Math.ceil((double) fileSize / CHUNK_SIZE);
-        if (totalChunks == 0) totalChunks = 1; // safety for tiny files
+        int totalChunks = (int) Math.ceil((double) fileSize / CHUNK_SIZE);
 
         // ── Build UI row for this transfer ─────────────────────────────────
         Label nameLbl = new Label(fileName);
@@ -945,70 +937,45 @@ public class TeacherUI {
         // Switch to Files tab so teacher can see progress
         tabPane.getSelectionModel().select(fileTab);
 
-        // ── Background sender thread ───────────────────────────────────────
-        final int finalTotalChunks = totalChunks;
-        Thread sender = new Thread(() -> {
-            // 1. Broadcast FILE_SHARE_START (metadata) — high-priority queue
-            FileShareData startMeta = FileShareData.start(transferId, fileName, fileSize, finalTotalChunks);
-            server.broadcast(new Message(MessageType.FILE_SHARE_START, startMeta, "Teacher"));
-
-            // 2. Read and broadcast chunks — low-priority blocking queue
-            byte[] buf = new byte[CHUNK_SIZE];
-            int chunkIndex = 0;
-            boolean errorOccurred = false;
-
-            try (FileInputStream fis = new FileInputStream(file)) {
-                int bytesRead;
-                while ((bytesRead = fis.read(buf)) > 0) {
-                    // Copy only the actual bytes read (last chunk may be smaller)
-                    byte[] chunkBytes = new byte[bytesRead];
-                    System.arraycopy(buf, 0, chunkBytes, 0, bytesRead);
-
-                    FileShareData chunk = FileShareData.chunk(
-                            transferId, fileName, fileSize, finalTotalChunks, chunkIndex, chunkBytes);
-                    // BLOCKING put — stalls this thread if the file chunk queue is full,
-                    // providing backpressure without dropping chunks.
-                    try {
-                        server.broadcastFileChunk(new Message(MessageType.FILE_CHUNK, chunk, "Teacher"));
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        errorOccurred = true;
-                        break;
-                    }
-
-                    chunkIndex++;
-                    final double progress = (double) chunkIndex / finalTotalChunks;
-                    Platform.runLater(() -> progressBar.setProgress(progress));
-                }
-            } catch (IOException ex) {
-                errorOccurred = true;
-                final String errMsg = ex.getMessage() != null ? ex.getMessage() : "Unknown I/O error";
-                Platform.runLater(() -> {
-                    progressBar.setProgress(0);
-                    statusLbl.setText("\u2717 Error: " + errMsg);
-                    statusLbl.getStyleClass().setAll("text-error");
-                    row.getStyleClass().setAll("row-error");
-                });
-            }
-
-            // 3. Broadcast FILE_SHARE_COMPLETE (low-priority queue, ensures ordered delivery AFTER all chunks)
-            FileShareData complete = FileShareData.complete(transferId, fileName, fileSize);
+        fileSender.execute(() -> {
             try {
-                server.broadcastFileChunk(new Message(MessageType.FILE_SHARE_COMPLETE, complete, "Teacher"));
-            } catch (InterruptedException ie) {
+                server.broadcastFileChunk(new Message(MessageType.FILE_SHARE_START,
+                        FileShareData.start(transferId, fileName, fileSize, totalChunks), "Teacher"));
+                try (FileInputStream input = new FileInputStream(file)) {
+                    long remaining = fileSize;
+                    for (int i = 0; i < totalChunks; i++) {
+                        int wanted = (int) Math.min(remaining, CHUNK_SIZE);
+                        byte[] bytes = input.readNBytes(wanted);
+                        if (bytes.length != wanted) throw new IOException("File changed during transfer");
+                        remaining -= wanted;
+                        FileShareData part = FileShareData.chunk(transferId, fileName, fileSize,
+                                totalChunks, i, bytes);
+                        server.broadcastFileChunk(new Message(MessageType.FILE_CHUNK, part, "Teacher"));
+                        double progress = (i + 1.0) / totalChunks;
+                        Platform.runLater(() -> progressBar.setProgress(progress));
+                    }
+                    if (remaining != 0 || input.read() != -1) throw new IOException("File changed during transfer");
+                } catch (IOException ex) {
+                    // A negative end size prevents a partial file from becoming saveable.
+                    server.broadcastFileChunk(new Message(MessageType.FILE_SHARE_COMPLETE,
+                            FileShareData.complete(transferId, fileName, -1), "Teacher"));
+                    Platform.runLater(() -> {
+                        progressBar.setProgress(0);
+                        statusLbl.setText("Transfer failed: " + ex.getMessage());
+                        statusLbl.getStyleClass().setAll("label", "text-error");
+                    });
+                    return;
+                }
+                server.broadcastFileChunk(new Message(MessageType.FILE_SHARE_COMPLETE,
+                        FileShareData.complete(transferId, fileName, fileSize), "Teacher"));
+                Platform.runLater(() -> {
+                    statusLbl.setText("Sent to session");
+                    statusLbl.getStyleClass().setAll("label", "text-success-bold");
+                });
+            } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }
-
-            if (!errorOccurred) {
-                Platform.runLater(() -> {
-                    progressBar.setProgress(1.0);
-                    statusLbl.setText("\u2713 Shared to all students");
-                    statusLbl.getStyleClass().setAll("text-success-bold");
-                });
-            }
-        }, "file-sender-" + transferId.substring(0, 8));
-        sender.setDaemon(true);
-        sender.start();
+        });
     }
 
     // ════════════════════════════════════════════════════════════════════════

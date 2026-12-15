@@ -1,6 +1,7 @@
 package com.classroom.ui;
 
 import com.classroom.client.StudentClient;
+import com.classroom.util.SharedFiles;
 import com.classroom.model.CodeData;
 import com.classroom.model.FileShareData;
 import com.classroom.model.Message;
@@ -28,16 +29,12 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 import javafx.animation.PauseTransition;
 import javafx.util.Duration;
 
@@ -118,8 +115,7 @@ public class StudentUI {
      */
     private static final class FileReceiveEntry {
         final String fileName;       // original name — used by ZIP feature
-        final int    totalChunks;
-        int     receivedChunks = 0;
+        final SharedFiles.Receipt receipt;
         File    tempFile;
         FileOutputStream fos;
         ExecutorService  writeExecutor; // single-thread; owns all fos.write() calls
@@ -128,9 +124,9 @@ public class StudentUI {
         Button      saveButton;
         volatile boolean failed = false; // written by writeExecutor, read by FX thread
 
-        FileReceiveEntry(String fileName, int totalChunks) {
-            this.fileName    = fileName;
-            this.totalChunks = totalChunks;
+        FileReceiveEntry(String fileName, FileShareData start) {
+            this.fileName = fileName;
+            this.receipt = new SharedFiles.Receipt(start);
         }
     }
 
@@ -380,7 +376,15 @@ public class StudentUI {
         root.setCenter(tabPane);
         root.setBottom(statusBar);
 
-        stage.setOnCloseRequest(e -> { if (client != null) client.disconnect(); });
+        stage.setOnHidden(e -> {
+            if (client != null) client.disconnect();
+            for (FileReceiveEntry entry : pendingFiles.values()) {
+                entry.failed = true;
+                entry.writeExecutor.execute(() -> closeFos(entry));
+                entry.writeExecutor.shutdown();
+            }
+            pendingFiles.clear();
+        });
         stage.setMinWidth(800);
         stage.setMinHeight(540);
 
@@ -469,9 +473,10 @@ public class StudentUI {
      */
     private void handleFileStart(FileShareData data) {
         String transferId = data.getTransferId();
-        String fileName   = data.getFileName();
+        if (transferId == null || transferId.isBlank() || data.getFileName() == null
+                || data.getTotalBytes() <= 0 || data.getTotalChunks() <= 0) return;
+        String fileName = SharedFiles.safeName(data.getFileName());
         long   totalBytes = data.getTotalBytes();
-        int totalChunks   = data.getTotalChunks();
 
         // Guard: ignore duplicate START for same transferId
         if (pendingFiles.containsKey(transferId)) return;
@@ -508,7 +513,7 @@ public class StudentUI {
 
 
         // Create entry
-        FileReceiveEntry entry = new FileReceiveEntry(fileName, totalChunks);
+        FileReceiveEntry entry = new FileReceiveEntry(fileName, data);
         entry.progressBar = progressBar;
         entry.statusLabel = statusLbl;
         entry.saveButton  = saveBtn;
@@ -516,22 +521,20 @@ public class StudentUI {
         // Create the single-thread write executor before opening the stream,
         // so handleFileChunk can safely submit to it even if fos creation fails.
         entry.writeExecutor = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "file-write-" + transferId.substring(0, 8));
+            Thread t = new Thread(r, "file-write-" + transferId.substring(0, Math.min(8, transferId.length())));
             t.setDaemon(true);
             return t;
         });
 
         // Try to create temp file
         try {
-            // Use a safe prefix — strip any path separators from fileName
-            String safeBase = fileName.replaceAll("[/\\\\:*?\"<>|]", "_");
-            entry.tempFile = File.createTempFile("cc_recv_", "_" + safeBase);
+            entry.tempFile = File.createTempFile("cc_recv_", ".part");
             entry.tempFile.deleteOnExit(); // clean up on JVM exit
             entry.fos = new FileOutputStream(entry.tempFile);
         } catch (IOException ex) {
             entry.failed = true;
             statusLbl.setText("\u2717 Cannot write temp file: " + ex.getMessage());
-            statusLbl.getStyleClass().setAll("text-error");
+            statusLbl.getStyleClass().setAll("label", "text-error");
         }
 
         pendingFiles.put(transferId, entry);
@@ -551,14 +554,14 @@ public class StudentUI {
         FileReceiveEntry entry = pendingFiles.get(data.getTransferId());
         if (entry == null || entry.failed) return;
 
+        if (!entry.receipt.accept(data)) {
+            entry.failed = true;
+            entry.statusLabel.setText("Transfer out of order or incomplete");
+            entry.statusLabel.getStyleClass().setAll("label", "text-error");
+            return;
+        }
         byte[] chunkData = data.getChunkData();
-        if (chunkData == null || chunkData.length == 0) return;
-
-        // Count and update progress bar on FX thread (non-blocking)
-        entry.receivedChunks++;
-        int total = data.getTotalChunks() > 0 ? data.getTotalChunks() : entry.totalChunks;
-        double progress = total > 0 ? (double) entry.receivedChunks / total : 0;
-        entry.progressBar.setProgress(Math.min(progress, 1.0));
+        entry.progressBar.setProgress(entry.receipt.progress());
 
         // Offload disk write to the per-transfer executor (never blocks FX thread)
         entry.writeExecutor.submit(() -> {
@@ -569,58 +572,40 @@ public class StudentUI {
                 entry.failed = true; // volatile write — FX thread reads this safely
                 Platform.runLater(() -> { // Rule 1 — JavaFX nodes updated on FX thread
                     entry.statusLabel.setText("\u2717 Write error: " + ex.getMessage());
-                    entry.statusLabel.getStyleClass().setAll("text-error");
-                    closeFos(entry);
+                    entry.statusLabel.getStyleClass().setAll("label", "text-error");
                 });
             }
         });
     }
 
-    /**
-     * Called when FILE_SHARE_COMPLETE arrives (on FX thread).
-     * Shuts down the writeExecutor and waits for pending writes to drain on a
-     * background thread so the FX thread is never blocked. Once the executor
-     * terminates, closes the fos and updates the UI via Platform.runLater.
-     */
+    /** A final task on the same executor runs after every queued write. */
     private void handleFileComplete(FileShareData data) {
         FileReceiveEntry entry = pendingFiles.remove(data.getTransferId());
         if (entry == null) return;
-
-        // Immediately set progress bar to 1.0 so the student sees 100% promptly
-        if (!entry.failed) entry.progressBar.setProgress(1.0);
-
-        // Shut down the write executor and finish teardown off-thread so we
-        // do not block the FX thread waiting for pending writes to flush.
-        entry.writeExecutor.shutdown();
-        new Thread(() -> {
-            try {
-                // Wait up to 30s for any in-flight writes to complete
-                entry.writeExecutor.awaitTermination(30, TimeUnit.SECONDS);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-            }
+        if (!entry.receipt.complete(data)) entry.failed = true;
+        entry.writeExecutor.execute(() -> {
             closeFos(entry);
-            Platform.runLater(() -> { // Rule 1 — all node updates on FX thread
+            if (entry.tempFile == null || entry.tempFile.length() != data.getTotalBytes()) entry.failed = true;
+            if (entry.failed && entry.tempFile != null) entry.tempFile.delete();
+            Platform.runLater(() -> {
                 if (entry.failed) {
                     entry.progressBar.setProgress(0);
-                    // statusLabel text already set by the write-error handler
-                } else {
-                    entry.statusLabel.setText("\u2713 Ready to save");
-                    entry.statusLabel.getStyleClass().setAll("text-success-bold");
-                    entry.saveButton.setVisible(true);
-                    entry.saveButton.setManaged(true);
-                    completedFiles.add(entry);
-                    if (downloadAllBtn != null) downloadAllBtn.setDisable(false);
+                    entry.statusLabel.setText("Incomplete transfer. Please share the file again.");
+                    entry.statusLabel.getStyleClass().setAll("label", "text-error");
+                    return;
                 }
+                entry.progressBar.setProgress(1);
+                entry.statusLabel.setText("Ready to save");
+                entry.statusLabel.getStyleClass().setAll("label", "text-success-bold");
+                entry.saveButton.setVisible(true);
+                entry.saveButton.setManaged(true);
+                completedFiles.add(entry);
+                downloadAllBtn.setDisable(false);
             });
-        }, "file-complete-" + data.getTransferId().substring(0, 8)).start();
+        });
+        entry.writeExecutor.shutdown();
     }
 
-    /**
-     * Zips all successfully received files into a single archive chosen by the user.
-     * Runs on the FX thread — file I/O is fast for session-sized batches.
-     * Duplicate file names are disambiguated with a numeric suffix.
-     */
     private void downloadAllAsZip() {
         // Filter to entries that still have their temp file on disk
         List<FileReceiveEntry> ready = new ArrayList<>();
@@ -646,39 +631,32 @@ public class StudentUI {
             dest = new File(dest.getParentFile(), dest.getName() + ".zip");
         }
 
-        // Track used names within the ZIP to handle duplicates
-        Map<String, Integer> nameCount = new HashMap<>();
-        int failures = 0;
+        List<SharedFiles.Item> files = ready.stream()
+                .map(e -> new SharedFiles.Item(e.fileName, e.tempFile.toPath())).toList();
+        File target = dest;
+        saveAsync(target, downloadAllBtn, out -> SharedFiles.zip(files, out),
+                () -> showAlert(Alert.AlertType.INFORMATION, "Download Complete", "ZIP archive saved",
+                        files.size() + " files saved to " + target.getName()));
+    }
 
-        try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(dest))) {
-            for (FileReceiveEntry entry : ready) {
-                String name = entry.fileName;
-                // Disambiguate duplicate names: "file.txt" → "file (2).txt"
-                int count = nameCount.getOrDefault(name, 0) + 1;
-                nameCount.put(name, count);
-                if (count > 1) {
-                    String ext = getExtension(name);
-                    String base = ext.isEmpty() ? name : name.substring(0, name.length() - ext.length() - 1);
-                    name = base + " (" + count + ")" + (ext.isEmpty() ? "" : "." + ext);
-                }
-                try {
-                    zos.putNextEntry(new ZipEntry(name));
-                    Files.copy(entry.tempFile.toPath(), zos);
-                    zos.closeEntry();
-                } catch (IOException ex) {
-                    failures++;
-                }
+    private void saveAsync(File target, Button button, SharedFiles.Writer writer, Runnable success) {
+        button.setDisable(true);
+        Thread save = new Thread(() -> {
+            try {
+                SharedFiles.save(target.toPath(), writer);
+                Platform.runLater(() -> {
+                    button.setDisable(false);
+                    if (stage.isShowing()) success.run();
+                });
+            } catch (IOException | RuntimeException ex) {
+                Platform.runLater(() -> {
+                    button.setDisable(false);
+                    if (stage.isShowing()) showAlert(Alert.AlertType.ERROR, "Save Failed",
+                            "Could not save " + target.getName(), ex.getMessage());
+                });
             }
-        } catch (IOException ex) {
-            showAlert(Alert.AlertType.ERROR, "ZIP Failed",
-                    "Could not create ZIP file",
-                    "Error: " + ex.getMessage());
-            return;
-        }
-
-        String msg = ready.size() + " file(s) saved to: " + dest.getName();
-        if (failures > 0) msg += "\n(" + failures + " file(s) could not be added)";
-        showAlert(Alert.AlertType.INFORMATION, "Download Complete", "ZIP archive saved", msg);
+        }, "classroom-save");
+        save.start();
     }
 
     /**
@@ -709,16 +687,10 @@ public class StudentUI {
         File dest = fc.showSaveDialog(stage);
         if (dest == null) return; // user cancelled
 
-        try {
-            Files.copy(entry.tempFile.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            entry.saveButton.setText("\u2713  Saved");
-            entry.saveButton.setDisable(true);
-            entry.statusLabel.setText("\u2713 Saved to: " + dest.getName());
-        } catch (IOException ex) {
-            showAlert(Alert.AlertType.ERROR, "Save Failed",
-                    "Could not save the file",
-                    "Error: " + ex.getMessage() + "\n\nCheck that you have write permission to that location.");
-        }
+        saveAsync(dest, entry.saveButton, out -> Files.copy(entry.tempFile.toPath(), out), () -> {
+            entry.saveButton.setText("Saved");
+            entry.statusLabel.setText("Saved to " + dest.getName());
+        });
     }
 
     // ════════════════════════════════════════════════════════════════════════
@@ -834,7 +806,7 @@ public class StudentUI {
     /** Safely closes the FileOutputStream for the given entry (idempotent). */
     private static void closeFos(FileReceiveEntry entry) {
         if (entry.fos != null) {
-            try { entry.fos.close(); } catch (IOException ex) { /* ignore */ }
+            try { entry.fos.close(); } catch (IOException ex) { entry.failed = true; }
             entry.fos = null;
         }
     }
