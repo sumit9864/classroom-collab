@@ -11,6 +11,9 @@ import org.openxmlformats.schemas.drawingml.x2006.main.STLineEndType;
 import javax.imageio.ImageIO;
 import java.awt.*;
 import java.awt.geom.AffineTransform;
+import java.awt.geom.Area;
+import java.nio.file.Files;
+import javafx.application.Platform;
 import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
@@ -47,7 +50,7 @@ public class PptService {
      * window also have a SoftReference (for uniform lookup), but the GC won't collect
      * them because they are also reachable from {@link #strongWindow}.
      *
-     * On GC eviction, re-navigating to that slide triggers a synchronous re-render
+     * On GC eviction, re-navigating to that slide triggers a background re-render
      * on the render executor — a 100–500ms delay acceptable under memory pressure.
      */
     @SuppressWarnings("unchecked")
@@ -83,9 +86,9 @@ public class PptService {
      */
     @SuppressWarnings("unchecked")
     public void loadAsync(File file, Runnable onSuccess, Consumer<String> onError) {
-        this.loadedFile = null; // reset before rendering starts
         renderExecutor.submit(() -> {
-            try (XMLSlideShow pptx = new XMLSlideShow(new FileInputStream(file))) {
+            try (InputStream input = Files.newInputStream(file.toPath());
+                 XMLSlideShow pptx = new XMLSlideShow(input)) {
 
                 List<XSLFSlide> slides = pptx.getSlides();
                 if (slides.isEmpty()) {
@@ -104,30 +107,35 @@ public class PptService {
                 }
 
                 Dimension pgSize = pptx.getPageSize();
+                if (pgSize.width <= 0 || pgSize.height <= 0) throw new IOException("Invalid slide size");
                 double scale = TARGET_WIDTH / (double) pgSize.width;
-                int imgH = (int) (pgSize.height * scale);
+                int imgH = (int) Math.round(pgSize.height * scale);
+                if (imgH < 1 || imgH > 8192) throw new IOException("Unsupported slide proportions");
 
                 SoftReference<byte[]>[] refs = new SoftReference[slides.size()];
 
-                for (int i = 0; i < slides.size(); i++) {
-                    byte[] pngBytes = renderSlide(slides.get(i), scale, imgH);
-                    refs[i] = new SoftReference<>(pngBytes);
+                // Keep the first slide alive even if later rendering triggers GC.
+                byte[] first = renderSlide(slides.get(0), scale, imgH);
+                refs[0] = new SoftReference<>(first);
+                for (int i = 1; i < slides.size(); i++) {
+                    if (Thread.currentThread().isInterrupted()) return;
+                    refs[i] = new SoftReference<>(renderSlide(slides.get(i), scale, imgH));
                 }
 
-                // Commit results (accessed only after this point)
-                this.slideRefs    = refs;
-                this.totalSlides  = slides.size();
-                this.currentIndex = 0;
-                this.renderScale  = scale;
-                this.renderHeight = imgH;
-                this.loaded       = true;
-                this.loadedFile   = file;
-
-                // Initialise the strong-reference window around slide 0
-                updateStrongWindow();
-
-                javafx.application.Platform.runLater(onSuccess);
-
+                // Publish the whole deck in one FX turn. A failed replacement leaves
+                // the existing presentation, its annotations and export source intact.
+                Platform.runLater(() -> {
+                    slideRefs = refs;
+                    totalSlides = refs.length;
+                    currentIndex = 0;
+                    renderScale = scale;
+                    renderHeight = imgH;
+                    loaded = true;
+                    loadedFile = file;
+                    updateStrongWindow();
+                    strongWindow[WINDOW_HALF] = first;
+                    onSuccess.run();
+                });
             } catch (Exception e) {
                 String msg = "Failed to load PPTX: " + e.getMessage();
                 javafx.application.Platform.runLater(() -> onError.accept(msg));
@@ -196,57 +204,40 @@ public class PptService {
         }
     }
 
-    /**
-     * Retrieves the PNG bytes for a given slide index.
-     * If the SoftReference has been cleared by the GC, re-renders the slide
-     * synchronously (blocking the caller — which is always the FX thread for
-     * navigation, so a brief 100–500ms stall is acceptable under memory pressure).
-     */
-    private byte[] getSlideBytes(int index) {
-        if (index < 0 || index >= totalSlides) return null;
-        SoftReference<byte[]> ref = slideRefs[index];
-        byte[] bytes = (ref != null) ? ref.get() : null;
-        if (bytes != null) return bytes;
-
-        // SoftReference was cleared — re-render on the spot.
-        // This is a rare path: only happens under memory pressure for slides
-        // outside the strong-reference window.
-        System.out.println("[PptService] Re-rendering evicted slide " + index);
-        try (XMLSlideShow pptx = new XMLSlideShow(new FileInputStream(loadedFile))) {
-            List<XSLFSlide> slides = pptx.getSlides();
-            if (index < slides.size()) {
-                bytes = renderSlide(slides.get(index), renderScale, renderHeight);
-                slideRefs[index] = new SoftReference<>(bytes);
-                return bytes;
-            }
-        } catch (Exception e) {
-            System.err.println("[PptService] Re-render failed for slide " + index + ": " + e.getMessage());
-        }
-        return null;
-    }
-
-    /** Returns a SlideData for the current slide, or null if not loaded. */
     public SlideData getCurrentSlideData() {
         if (!loaded) return null;
-        byte[] bytes = getSlideBytes(currentIndex);
-        if (bytes == null) return null;
-        return new SlideData(bytes, currentIndex, totalSlides);
+        return new SlideData(strongWindow[WINDOW_HALF], currentIndex, totalSlides);
     }
 
-    /** Advances to the next slide and returns its SlideData, or null if already at the last slide. */
-    public SlideData nextSlide() {
-        if (!loaded || currentIndex >= totalSlides - 1) return null;
-        currentIndex++;
+    private SlideData select(int index, byte[] png) {
+        currentIndex = index;
+        slideRefs[index] = new SoftReference<>(png);
         updateStrongWindow();
+        strongWindow[WINDOW_HALF] = png;
         return getCurrentSlideData();
     }
 
-    /** Goes back to the previous slide and returns its SlideData, or null if already at the first slide. */
-    public SlideData prevSlide() {
-        if (!loaded || currentIndex <= 0) return null;
-        currentIndex--;
-        updateStrongWindow();
-        return getCurrentSlideData();
+    /** A cache miss never blocks JavaFX or advances the index on a failed read. */
+    public void navigate(int delta, Consumer<SlideData> ready, Consumer<String> error) {
+        int index = currentIndex + delta;
+        if (!loaded || index < 0 || index >= totalSlides) return;
+        byte[] cached = slideRefs[index].get();
+        if (cached != null) {
+            ready.accept(select(index, cached));
+            return;
+        }
+        File source = loadedFile;
+        double scale = renderScale;
+        int height = renderHeight;
+        renderExecutor.submit(() -> {
+            try (InputStream input = Files.newInputStream(source.toPath());
+                 XMLSlideShow deck = new XMLSlideShow(input)) {
+                byte[] png = renderSlide(deck.getSlides().get(index), scale, height);
+                Platform.runLater(() -> ready.accept(select(index, png)));
+            } catch (Exception ex) {
+                Platform.runLater(() -> error.accept("Cannot restore slide " + (index + 1) + ". " + ex.getMessage()));
+            }
+        });
     }
 
     public boolean isLoaded()      { return loaded; }
@@ -273,8 +264,14 @@ public class PptService {
             Runnable onSuccess,
             Consumer<String> onError) {
 
+        File source = loadedFile;
         renderExecutor.submit(() -> {
-            try (XMLSlideShow pptx = new XMLSlideShow(new FileInputStream(loadedFile))) {
+            try (InputStream input = Files.newInputStream(source.toPath());
+                 XMLSlideShow pptx = new XMLSlideShow(input)) {
+                if (outputFile.equals(source) || (outputFile.exists()
+                        && Files.isSameFile(source.toPath(), outputFile.toPath()))) {
+                    throw new IOException("Choose a different file to keep the original presentation intact.");
+                }
 
                 Dimension pageSize = pptx.getPageSize();
 
@@ -289,13 +286,12 @@ public class PptService {
                     XSLFSlide slide = slides.get(i);
                     List<ShapeData>  shapes  = shapesPerSlide.getOrDefault(i, List.of());
                     List<StrokeData> strokes = strokesPerSlide.getOrDefault(i, List.of());
-                    for (ShapeData sd : shapes)   addPoiShape(slide, sd, xFactor, yFactor);
-                    for (StrokeData st : strokes) addPoiStroke(slide, st, xFactor, yFactor);
+                    addInk(slide, strokes, false, xFactor, yFactor);
+                    addInk(slide, strokes, true, xFactor, yFactor);
+                    for (ShapeData sd : shapes) addPoiShape(slide, sd, xFactor, yFactor);
                 }
 
-                try (FileOutputStream fos = new FileOutputStream(outputFile)) {
-                    pptx.write(fos);
-                }
+                SharedFiles.save(outputFile.toPath(), pptx::write);
 
                 javafx.application.Platform.runLater(onSuccess);
 
@@ -308,11 +304,10 @@ public class PptService {
 
     private void addPoiShape(XSLFSlide slide, ShapeData sd,
                               double xFactor, double yFactor) {
-        long x = (long)(sd.getX() * xFactor);
-        long y = (long)(sd.getY() * yFactor);
-        long w = (long)(sd.getW() * xFactor);
-        long h = (long)(sd.getH() * yFactor);
-        Rectangle2D.Double anchor = new Rectangle2D.Double(x, y, w, h);
+        double x = sd.getX() * xFactor, y = sd.getY() * yFactor;
+        double w = sd.getW() * xFactor, h = sd.getH() * yFactor;
+        Rectangle2D.Double anchor = new Rectangle2D.Double(
+                Math.min(x, x + w), Math.min(y, y + h), Math.abs(w), Math.abs(h));
         java.awt.Color color = parseHex(sd.getStrokeHex());
 
         switch (sd.getType()) {
@@ -321,7 +316,7 @@ public class PptService {
                 shape.setShapeType(ShapeType.RECT);
                 shape.setAnchor(anchor);
                 shape.setLineColor(color);
-                shape.setLineWidth(sd.getStrokeWidth());
+                shape.setLineWidth(sd.getStrokeWidth() * xFactor);
                 shape.setFillColor(null);
             }
             case ELLIPSE -> {
@@ -329,23 +324,27 @@ public class PptService {
                 shape.setShapeType(ShapeType.ELLIPSE);
                 shape.setAnchor(anchor);
                 shape.setLineColor(color);
-                shape.setLineWidth(sd.getStrokeWidth());
+                shape.setLineWidth(sd.getStrokeWidth() * xFactor);
                 shape.setFillColor(null);
             }
             case LINE -> {
                 XSLFAutoShape line = slide.createAutoShape();
                 line.setShapeType(ShapeType.LINE);
                 line.setAnchor(anchor);
+                line.setFlipHorizontal(w < 0);
+                line.setFlipVertical(h < 0);
                 line.setLineColor(color);
-                line.setLineWidth(sd.getStrokeWidth());
+                line.setLineWidth(sd.getStrokeWidth() * xFactor);
                 line.setFillColor(null);
             }
             case ARROW -> {
                 XSLFAutoShape arrow = slide.createAutoShape();
                 arrow.setShapeType(ShapeType.LINE);
                 arrow.setAnchor(anchor);
+                arrow.setFlipHorizontal(w < 0);
+                arrow.setFlipVertical(h < 0);
                 arrow.setLineColor(color);
-                arrow.setLineWidth(sd.getStrokeWidth());
+                arrow.setLineWidth(sd.getStrokeWidth() * xFactor);
                 arrow.setFillColor(null);
                 // Add arrowhead at the tail end of the line via XML bean
                 // (getSpPr() is protected in XSLFSimpleShape, so access through the XML object)
@@ -359,32 +358,67 @@ public class PptService {
             case TEXT -> {
                 XSLFTextBox tb = slide.createTextBox();
                 tb.setAnchor(anchor);
-                XSLFTextParagraph para = tb.addNewTextParagraph();
-                XSLFTextRun run = para.addNewTextRun();
-                run.setText(sd.getText() != null ? sd.getText() : "");
+                XSLFTextRun run = tb.setText(sd.getText() != null ? sd.getText() : "");
                 run.setFontColor(color);
-                run.setFontSize(sd.getFontSize());
+                run.setFontSize(sd.getFontSize() * xFactor);
             }
         }
     }
 
-    private void addPoiStroke(XSLFSlide slide, StrokeData st,
-                               double xFactor, double yFactor) {
-        // StrokeData.getPoints() returns List<double[]> where each element is [x, y]
-        List<double[]> pts = st.getPoints();
-        if (pts == null || pts.size() < 2) return;
-
-        Path2D.Double path = new Path2D.Double();
-        path.moveTo(pts.get(0)[0] * xFactor, pts.get(0)[1] * yFactor);
-        for (int i = 1; i < pts.size(); i++) {
-            path.lineTo(pts.get(i)[0] * xFactor, pts.get(i)[1] * yFactor);
+    /** Walk backwards so an eraser cuts only earlier ink on the same layer.
+     * Ordinary strokes stay editable centre lines. Where an eraser intersects,
+     * save the surviving outline as a filled native freeform. */
+    private void addInk(XSLFSlide slide, List<StrokeData> strokes, boolean annotations,
+                        double xFactor, double yFactor) {
+        Area erased = new Area();
+        java.util.Deque<Runnable> drawing = new java.util.ArrayDeque<>();
+        for (int i = strokes.size() - 1; i >= 0; i--) {
+            StrokeData stroke = strokes.get(i);
+            List<double[]> points = stroke.getPoints();
+            if (stroke.isAnnotation() != annotations || points.isEmpty()) continue;
+            boolean eraser = "#00000000".equals(stroke.getColorHex());
+            double width = stroke.getStrokeWidth() * xFactor;
+            Path2D.Double path = new Path2D.Double();
+            path.moveTo(points.get(0)[0] * xFactor, points.get(0)[1] * yFactor);
+            for (int j = 1; j < points.size(); j++) {
+                path.lineTo(points.get(j)[0] * xFactor, points.get(j)[1] * yFactor);
+            }
+            if (eraser) {
+                if (points.size() == 1) {
+                    erased.add(new Area(new Rectangle2D.Double(points.get(0)[0] * xFactor - width,
+                            points.get(0)[1] * yFactor - width, 2 * width, 2 * width)));
+                } else {
+                    erased.add(new Area(new BasicStroke((float) (2 * width), BasicStroke.CAP_SQUARE,
+                            BasicStroke.JOIN_ROUND).createStrokedShape(path)));
+                }
+                continue;
+            }
+            if (points.size() < 2) continue;
+            Color color = parseHex(stroke.getColorHex());
+            BasicStroke pen = new BasicStroke((float) width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+            if (!erased.isEmpty() && erased.intersects(pen.createStrokedShape(path).getBounds2D())) {
+                Area visible = new Area(pen.createStrokedShape(path));
+                visible.subtract(erased);
+                if (visible.isEmpty()) continue;
+                Path2D.Double outline = new Path2D.Double();
+                outline.append(visible.getPathIterator(null, 0.1), false);
+                drawing.addFirst(() -> {
+                    XSLFFreeformShape shape = slide.createFreeform();
+                    shape.setPath(outline);
+                    shape.setLineColor(null);
+                    shape.setFillColor(color);
+                });
+            } else {
+                drawing.addFirst(() -> {
+                    XSLFFreeformShape shape = slide.createFreeform();
+                    shape.setPath(path);
+                    shape.setLineColor(color);
+                    shape.setLineWidth(width);
+                    shape.setFillColor(null);
+                });
+            }
         }
-
-        XSLFFreeformShape freeform = slide.createFreeform();
-        freeform.setPath(path);
-        freeform.setLineColor(parseHex(st.getColorHex()));
-        freeform.setLineWidth(st.getStrokeWidth());
-        freeform.setFillColor(null);
+        drawing.forEach(Runnable::run);
     }
 
     private java.awt.Color parseHex(String hex) {

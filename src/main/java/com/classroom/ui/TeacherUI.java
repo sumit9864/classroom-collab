@@ -677,6 +677,29 @@ public class TeacherUI {
             });
         }
 
+        java.util.function.IntConsumer navigate = delta -> {
+            if (!pptService.isLoaded() || loadPptBtn.isDisabled()) return;
+            int before = pptService.getCurrentIndex();
+            if (before + delta < 0 || before + delta >= pptService.getTotalSlides()) return;
+            loadPptBtn.setDisable(true);
+            exportPptBtn.setDisable(true);
+            prevSlideBtn.setDisable(true);
+            nextSlideBtn.setDisable(true);
+            pptService.navigate(delta, sd -> {
+                saveSlideMarkings(before);
+                displayAndBroadcastSlide(sd);
+                restoreCurrentSlideMarkings();
+                loadPptBtn.setDisable(false);
+                exportPptBtn.setDisable(false);
+                updateNavButtons();
+            }, error -> {
+                loadPptBtn.setDisable(false);
+                exportPptBtn.setDisable(false);
+                updateNavButtons();
+                showAlert(Alert.AlertType.ERROR, "Slide unavailable", "Could not change slide", error);
+            });
+        };
+
         loadPptBtn.setOnAction(e -> {
             FileChooser fc = new FileChooser();
             fc.setTitle("Open PowerPoint File");
@@ -684,8 +707,12 @@ public class TeacherUI {
             File file = fc.showOpenDialog(stage);
             if (file == null) return;
             loadPptBtn.setDisable(true);
+            String previousName = pptFileLabel.getText();
+            prevSlideBtn.setDisable(true);
+            nextSlideBtn.setDisable(true);
+            exportPptBtn.setDisable(true);
             pptFileLabel.setText("Loading " + file.getName() + "...");
-            pptFileLabel.getStyleClass().setAll("text-muted");
+            pptFileLabel.getStyleClass().setAll("label", "text-muted");
             pptService.loadAsync(file,
                     () -> {
                         slideMarkingsMap.clear();  // new file — discard any previous slide markings
@@ -700,20 +727,24 @@ public class TeacherUI {
                     },
                     errorMsg -> {
                         loadPptBtn.setDisable(false);
-                        pptFileLabel.setText("Failed to load");
-                        pptFileLabel.getStyleClass().setAll("text-error");
+                        pptFileLabel.setText(previousName);
+                        if (pptService.isLoaded()) {
+                            exportPptBtn.setDisable(false);
+                            updateNavButtons();
+                        }
+                        pptFileLabel.getStyleClass().setAll("label", "text-error");
                         showAlert(Alert.AlertType.ERROR, "PPTX Load Error",
                                 "Could not load the selected file", errorMsg);
                     }
             );
         });
 
-        prevSlideBtn.setOnAction(e -> { saveCurrentSlideMarkings(); SlideData sd = pptService.prevSlide(); if (sd != null) { displayAndBroadcastSlide(sd); restoreCurrentSlideMarkings(); updateNavButtons(); } });
-        nextSlideBtn.setOnAction(e -> { saveCurrentSlideMarkings(); SlideData sd = pptService.nextSlide(); if (sd != null) { displayAndBroadcastSlide(sd); restoreCurrentSlideMarkings(); updateNavButtons(); } });
+        prevSlideBtn.setOnAction(e -> navigate.accept(-1));
+        nextSlideBtn.setOnAction(e -> navigate.accept(1));
 
         exportPptBtn.setOnAction(e -> {
             if (!pptService.isLoaded()) return;
-            saveCurrentSlideMarkings();  // capture the slide currently on screen
+            saveSlideMarkings(pptService.getCurrentIndex());  // capture the slide currently on screen
 
             FileChooser fc = new FileChooser();
             fc.setTitle("Export PPT with Markings");
@@ -733,6 +764,7 @@ public class TeacherUI {
 
             exportPptBtn.setDisable(true);
             exportPptBtn.setText("Exporting...");
+            loadPptBtn.setDisable(true);
 
             pptService.exportAllSlidesWithMarkings(
                     strokesPerSlide,
@@ -743,12 +775,14 @@ public class TeacherUI {
                     () -> {
                         exportPptBtn.setDisable(false);
                         exportPptBtn.setText("Export PPT");
+                        loadPptBtn.setDisable(false);
                         showAlert(Alert.AlertType.INFORMATION, "Export Complete",
                                 "PPT exported successfully.", outputFile.getAbsolutePath());
                     },
                     err -> {
                         exportPptBtn.setDisable(false);
                         exportPptBtn.setText("Export PPT");
+                        loadPptBtn.setDisable(false);
                         showAlert(Alert.AlertType.ERROR, "Export Failed",
                                 "Could not export PPT.", err);
                     }
@@ -787,10 +821,11 @@ public class TeacherUI {
         stage.getScene().addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
             if (tabPane.getSelectionModel().getSelectedItem() != pptTab) return;
             if (pptService == null || !pptService.isLoaded()) return;
-            SlideData sd = null;
-            if (e.getCode() == javafx.scene.input.KeyCode.RIGHT || e.getCode() == javafx.scene.input.KeyCode.DOWN) { saveCurrentSlideMarkings(); sd = pptService.nextSlide(); e.consume(); }
-            else if (e.getCode() == javafx.scene.input.KeyCode.LEFT || e.getCode() == javafx.scene.input.KeyCode.UP) { saveCurrentSlideMarkings(); sd = pptService.prevSlide(); e.consume(); }
-            if (sd != null) { displayAndBroadcastSlide(sd); restoreCurrentSlideMarkings(); updateNavButtons(); }
+            switch (e.getCode()) {
+                case RIGHT, DOWN -> { navigate.accept(1); e.consume(); }
+                case LEFT, UP -> { navigate.accept(-1); e.consume(); }
+                default -> { }
+            }
         });
 
         refreshStudentList();
@@ -996,12 +1031,10 @@ public class TeacherUI {
         return tb;
     }
 
-    private void saveCurrentSlideMarkings() {
-        if (pptService == null || !pptService.isLoaded()) return;
-        int idx = pptService.getCurrentIndex();
+    private void saveSlideMarkings(int idx) {
         WhiteboardPane.FullState state = pptWhiteboardPane.getFullState();
         List<StrokeData> strokes = new ArrayList<>(state.strokes);
-        List<ShapeData> shapes = new ArrayList<>(pptWhiteboardPane.getShapeDataMap().values());
+        List<ShapeData> shapes = state.shapes;
         if (!strokes.isEmpty() || !shapes.isEmpty()) {
             slideMarkingsMap.put(idx, new SavedSlideMarkings(strokes, shapes));
         } else {
@@ -1031,8 +1064,6 @@ public class TeacherUI {
 
     private void displayAndBroadcastSlide(SlideData sd) {
         if (sd == null) return;
-        // Note: saveCurrentSlideMarkings() is called by each navigation caller
-        // BEFORE nextSlide()/prevSlide() so getCurrentIndex() still has the old index.
         pptWhiteboardPane.clearWhiteboard();
         pptWhiteboardPane.clearAnnotations();
         if (server != null) {
