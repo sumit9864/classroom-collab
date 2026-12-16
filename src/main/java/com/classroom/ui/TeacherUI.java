@@ -16,7 +16,6 @@ import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.image.Image;
-import javafx.scene.image.ImageView;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 import javafx.stage.FileChooser;
@@ -86,7 +85,6 @@ public class TeacherUI {
 
     // Phase 3 — PPT
     private PptService pptService;
-    private ImageView  pptImageView;
     private Label      slideCountLabel;
     private Button     prevSlideBtn;
     private Button     nextSlideBtn;
@@ -101,7 +99,7 @@ public class TeacherUI {
     private Tab     codeTab;
     private Tab     fileTab;
     private Label   studentCountLabel;
-    private ScrollPane wbScroller; // kept as field for zoom-to-centre
+    private ZoomView fileView;
 
     // ── Per-slide markings store (PPT export) ─────────────────────────────────
     private final Map<Integer, SavedSlideMarkings> slideMarkingsMap = new HashMap<>();
@@ -164,62 +162,6 @@ public class TeacherUI {
         if (codeEditor  != null) codeEditor .setStyle(dark ? CODE_EDITOR_DARK : CODE_EDITOR_LIGHT);
         if (lineNumbers != null) lineNumbers.setStyle(dark ? CODE_NUMS_DARK   : CODE_NUMS_LIGHT);
         if (codeArea    != null) codeArea   .setStyle(dark ? CODE_AREA_DARK   : CODE_AREA_LIGHT);
-    }
-
-    // ── Zoom preserving viewport centre ──────────────────────────────────────
-    /**
-     * Zooms the given whiteboard pane by {@code delta} (+0.1 or -0.1), keeping
-     * the current viewport centre fixed in canvas coordinates.
-     * Formula: record the canvas-natural-pixel at the viewport centre before zoom,
-     * then recompute the scroll position that maps that pixel back to the viewport
-     * centre after zoom.
-     */
-    private void zoomPane(WhiteboardPane p, double delta) {
-        if (p == null || wbScroller == null) return;
-        double oldZoom = p.getZoom();
-
-        // Snapshot viewport geometry before zoom
-        javafx.geometry.Bounds vp = wbScroller.getViewportBounds();
-        double vpW = vp.getWidth(),  vpH = vp.getHeight();
-        double cw  = p.getPrefWidth(), ch = p.getPrefHeight();
-
-        // Current holder size (canvas centered inside; holder >= viewport)
-        double holderW = Math.max(vpW, cw * oldZoom);
-        double holderH = Math.max(vpH, ch * oldZoom);
-
-        // Viewport top-left in holder space
-        double scrollX = wbScroller.getHvalue() * Math.max(0, holderW - vpW);
-        double scrollY = wbScroller.getVvalue() * Math.max(0, holderH - vpH);
-
-        // Viewport centre in holder space
-        double vcX = scrollX + vpW / 2;
-        double vcY = scrollY + vpH / 2;
-
-        // Canvas top-left in holder space (canvas is centred in holder)
-        double canvasLeft = Math.max(0, (holderW - cw * oldZoom) / 2);
-        double canvasTop  = Math.max(0, (holderH - ch * oldZoom) / 2);
-
-        // Viewport centre in natural (unscaled) canvas coordinates
-        double focusX = (vcX - canvasLeft) / oldZoom;
-        double focusY = (vcY - canvasTop)  / oldZoom;
-
-        // Apply zoom (clamped inside setZoom)
-        p.setZoom(p.getZoom() + delta);
-        final double nz = p.getZoom(); // actual zoom after clamping
-
-        // After JavaFX layout pass: restore viewport so focusX/Y stays at centre
-        javafx.application.Platform.runLater(() -> {
-            double newHolderW = Math.max(vpW, cw * nz);
-            double newHolderH = Math.max(vpH, ch * nz);
-            double newCanvasLeft = Math.max(0, (newHolderW - cw * nz) / 2);
-            double newCanvasTop  = Math.max(0, (newHolderH - ch * nz) / 2);
-            double newScrollX = focusX * nz + newCanvasLeft - vpW / 2;
-            double newScrollY = focusY * nz + newCanvasTop  - vpH / 2;
-            double maxSX = Math.max(1, newHolderW - vpW);
-            double maxSY = Math.max(1, newHolderH - vpH);
-            wbScroller.setHvalue(Math.max(0, Math.min(1, newScrollX / maxSX)));
-            wbScroller.setVvalue(Math.max(0, Math.min(1, newScrollY / maxSY)));
-        });
     }
 
     // ── show() ─────────────────────────────────────────────────────────────
@@ -337,6 +279,7 @@ public class TeacherUI {
         }
         whiteboardPane.setCanvasSize(1280, 720);
         pptWhiteboardPane.setCanvasSize(1280, 720);
+        pptWhiteboardPane.setDisable(true); // no annotations until a slide is loaded
 
         // ── MAIN TOOLBAR ───────────────────────────────────────────────────
         ColorPicker colorPicker = new ColorPicker(Color.BLACK);
@@ -365,10 +308,8 @@ public class TeacherUI {
             else if (val.contains("1280x720"))  { w = 1280; h = 720; }
             else if (val.contains("1920x1080")) { w = 1920; h = 1080; }
             whiteboardPane.setCanvasSize(w, h);
-            pptWhiteboardPane.setCanvasSize(w, h);
             if (server != null) {
                 server.broadcast(new Message(MessageType.CANVAS_RESIZE, new double[]{w, h}, "Teacher"));
-                server.broadcast(new Message(MessageType.CANVAS_RESIZE, new double[]{w, h}, "Teacher_PPT"));
             }
         });
 
@@ -420,45 +361,19 @@ public class TeacherUI {
             pane.clearAnnotations();
             if (server != null) server.broadcast(new Message(MessageType.ANNOTATION_CLEAR, null, getActiveSender()));
         });
-        Button zoomInBtn  = new Button("Zoom +");
-        Button zoomOutBtn = new Button("Zoom \u2212");
-        zoomInBtn.setOnAction(e -> {
-            WhiteboardPane p = getActivePane();
-            if (p == null) return;
-            if (tabPane.getSelectionModel().getSelectedItem() == whiteboardTab) {
-                zoomPane(p, 0.1);
-            } else {
-                p.setZoom(p.getZoom() + 0.1);
-            }
-        });
-        zoomOutBtn.setOnAction(e -> {
-            WhiteboardPane p = getActivePane();
-            if (p == null) return;
-            if (tabPane.getSelectionModel().getSelectedItem() == whiteboardTab) {
-                zoomPane(p, -0.1);
-            } else {
-                p.setZoom(p.getZoom() - 0.1);
-            }
-        });
-
         Label sizeLbl  = new Label("Canvas:"); sizeLbl.getStyleClass().add("lbl-section");
         Label colorLbl = new Label("Color:");  colorLbl.getStyleClass().add("lbl-section");
         Label widthLbl = new Label("Width:");  widthLbl.getStyleClass().add("lbl-section");
         Label modeLbl  = new Label("Mode:");   modeLbl.getStyleClass().add("lbl-section");
 
+        sizeCombo.setTooltip(new Tooltip("Whiteboard dimensions. Slides use their own aspect ratio."));
         this.toolbar = new HBox(8,
                 sizeLbl, sizeCombo,
                 new Separator(javafx.geometry.Orientation.VERTICAL),
                 colorLbl, colorPicker,
                 widthLbl, widthSlider,
                 new Separator(javafx.geometry.Orientation.VERTICAL),
-                modeLbl, whiteboardMode, annotateMode,
-                new Separator(javafx.geometry.Orientation.VERTICAL),
-                undoBtn, redoBtn,
-                new Separator(javafx.geometry.Orientation.VERTICAL),
-                clearBoard, clearAnnotations,
-                new Separator(javafx.geometry.Orientation.VERTICAL),
-                zoomInBtn, zoomOutBtn);
+                modeLbl, whiteboardMode, annotateMode);
         toolbar.setAlignment(Pos.CENTER_LEFT);
         toolbar.getStyleClass().add("toolbar-main");
 
@@ -506,20 +421,8 @@ public class TeacherUI {
         shapeToolbar.getStyleClass().add("toolbar-shape");
 
         // ── TAB 1: WHITEBOARD ──────────────────────────────────────────────
-        javafx.scene.Group canvasGroup = new javafx.scene.Group(whiteboardPane);
-        // Centering holder: always at least as large as the viewport so the
-        // canvas stays centred; grows beyond viewport when zoomed in (scrollbars appear).
-        javafx.scene.layout.StackPane centeredHolder = new javafx.scene.layout.StackPane(canvasGroup);
-        centeredHolder.setAlignment(Pos.CENTER);
-        centeredHolder.getStyleClass().add("canvas-holder");
-        wbScroller = new ScrollPane(centeredHolder);
-        wbScroller.setPannable(false); // prevent drag-to-scroll during freehand drawing
-        wbScroller.setStyle("-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-background-color: transparent;");
-        wbScroller.viewportBoundsProperty().addListener((obs, old, b) -> {
-            centeredHolder.setMinWidth(b.getWidth());
-            centeredHolder.setMinHeight(b.getHeight());
-        });
-        whiteboardTab = new Tab("  Whiteboard  ", wbScroller);
+        ZoomView boardView = new ZoomView(whiteboardPane, false);
+        whiteboardTab = new Tab("  Whiteboard  ", boardView);
         whiteboardTab.setClosable(false);
 
         // ── TAB 2: PPT SHARING ─────────────────────────────────────────────
@@ -545,19 +448,9 @@ public class TeacherUI {
         pptControls.setAlignment(Pos.CENTER_LEFT);
         pptControls.getStyleClass().add("ppt-controls");
 
-        pptImageView = new ImageView();
-        pptImageView.setPreserveRatio(true);
-        pptImageView.setSmooth(true);
-
-        javafx.scene.Group pptCanvasGroup = new javafx.scene.Group(pptWhiteboardPane);
-        StackPane pptCenter = new StackPane(pptImageView, pptCanvasGroup);
-        pptCenter.getStyleClass().add("ppt-center");
-        pptCenter.setAlignment(Pos.CENTER);
-        pptImageView.fitWidthProperty().bind(pptCenter.widthProperty());
-        pptImageView.fitHeightProperty().bind(pptCenter.heightProperty());
-
-        VBox pptPanel = new VBox(pptControls, pptCenter);
-        VBox.setVgrow(pptCenter, Priority.ALWAYS);
+        ZoomView slideView = new ZoomView(pptWhiteboardPane, true);
+        VBox pptPanel = new VBox(pptControls, slideView);
+        VBox.setVgrow(slideView, Priority.ALWAYS);
         pptTab = new Tab("  PPT Sharing  ", pptPanel);
         pptTab.setClosable(false);
 
@@ -583,9 +476,6 @@ public class TeacherUI {
         lineNumbers = new TextArea("1");
         lineNumbers.setEditable(false);
         lineNumbers.setFocusTraversable(false);
-        lineNumbers.setPrefWidth(45);
-        lineNumbers.setMinWidth(45);
-        lineNumbers.setMaxWidth(45);
         lineNumbers.setFont(javafx.scene.text.Font.font("Monospaced", 14));
         lineNumbers.setWrapText(false);
         lineNumbers.setStyle(CODE_NUMS_LIGHT);
@@ -641,8 +531,14 @@ public class TeacherUI {
         // ── TABPANE ────────────────────────────────────────────────────────
         tabPane = new TabPane(whiteboardTab, pptTab, codeTab, fileTab);
         tabPane.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        ZoomBar zoom = new ZoomBar(tabPane);
+        zoom.register(whiteboardTab, boardView::setZoom);
+        zoom.register(pptTab, slideView::setZoom);
+        zoom.registerCode(codeTab, codeEditor, lineNumbers);
+        zoom.register(fileTab, fileView::setZoom);
 
         tabPane.getSelectionModel().selectedItemProperty().addListener((obs, oldTab, newTab) -> {
+            sizeCombo.setDisable(newTab == pptTab);
             boolean drawVisible = (newTab != codeTab && newTab != fileTab);
             toolbar.setVisible(drawVisible);     toolbar.setManaged(drawVisible);
             shapeToolbar.setVisible(drawVisible); shapeToolbar.setManaged(drawVisible);
@@ -660,6 +556,15 @@ public class TeacherUI {
         root.setTop(topSection);
         root.setLeft(leftPanel);
         root.setCenter(tabPane);
+        HBox editButtons = new HBox(8, undoBtn, redoBtn, clearBoard, clearAnnotations);
+        editButtons.managedProperty().bind(toolbar.visibleProperty());
+        editButtons.visibleProperty().bind(toolbar.visibleProperty());
+        Region gap = new Region();
+        HBox.setHgrow(gap, Priority.ALWAYS);
+        HBox status = new HBox(editButtons, gap, zoom);
+        status.setAlignment(Pos.CENTER_RIGHT);
+        status.getStyleClass().add("status-bar");
+        root.setBottom(status);
 
         // ── PPT SERVICE ────────────────────────────────────────────────────
         pptService = new PptService();
@@ -858,12 +763,7 @@ public class TeacherUI {
         fileListBox.setPadding(new Insets(10));
         fileListBox.getChildren().add(fileEmptyLabel);
 
-        ScrollPane fileScroll = new ScrollPane(fileListBox);
-        fileScroll.setFitToWidth(true);
-        fileScroll.setStyle("-fx-focus-color: transparent; -fx-faint-focus-color: transparent;");
-
-        VBox filePanel = new VBox(fileToolbar, fileScroll);
-        VBox.setVgrow(fileScroll, Priority.ALWAYS);
+        fileView = new ZoomView(new VBox(fileToolbar, fileListBox), false);
 
         // ── Wire share button ──────────────────────────────────────────────
         shareFileBtn.setOnAction(e -> {
@@ -929,7 +829,7 @@ public class TeacherUI {
             }
         });
 
-        Tab tab = new Tab("  \uD83D\uDCC1 Files  ", filePanel);
+        Tab tab = new Tab("  \uD83D\uDCC1 Files  ", fileView);
         tab.setClosable(false);
         return tab;
     }
@@ -1071,7 +971,8 @@ public class TeacherUI {
             server.broadcast(new Message(MessageType.ANNOTATION_CLEAR, null, "Teacher_PPT"));
         }
         Image fxImg = new Image(new ByteArrayInputStream(sd.getImageBytes()));
-        pptImageView.setImage(fxImg);
+        pptWhiteboardPane.showSlide(fxImg);
+        pptWhiteboardPane.setDisable(false);
         if (server != null) server.broadcast(new Message(MessageType.PPT_SLIDE, sd, "Teacher"));
     }
 

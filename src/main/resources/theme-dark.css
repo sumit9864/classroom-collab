@@ -295,3 +295,14 @@
     -fx-background-color: #064e3b; -fx-text-fill: #34d399; -fx-border-color: #059669;
     -fx-border-width: 1px; -fx-background-radius: 5px; -fx-border-radius: 5px;
 }
+
+/* The editor owns the scroll position for both text columns. */
+.line-numbers .scroll-bar {
+    -fx-min-width: 0;
+    -fx-pref-width: 0;
+    -fx-max-width: 0;
+    -fx-min-height: 0;
+    -fx-pref-height: 0;
+    -fx-max-height: 0;
+    -fx-opacity: 0;
+}

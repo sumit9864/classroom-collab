@@ -9,6 +9,8 @@ import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.control.TextInputDialog;
 import javafx.scene.input.MouseEvent;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
@@ -53,6 +55,8 @@ public class WhiteboardPane extends StackPane {
     private String containerBgStyle   = "#e0e0e0";          // outer pane bg (theme-aware)
     private double strokeWidth     = 2.0;
     private double zoomLevel       = 1.0;
+    private double fitScale        = 1.0;
+    private ImageView slideImage;
     // Scale transform with pivot at (0,0) — keeps the Group's bounds non-negative
     // so the centering StackPane positions the canvas symmetrically (no left/top bias).
     private final javafx.scene.transform.Scale scaleTransform =
@@ -184,6 +188,11 @@ public class WhiteboardPane extends StackPane {
         shapeOverlayPane.setMouseTransparent(true);
 
         getChildren().addAll(whiteboardCanvas, annotationCanvas, shapeOverlayPane, progressOverlayCanvas);
+        // Protruding shapes and handles must not change the scrollable page bounds.
+        Rectangle pageClip = new Rectangle();
+        pageClip.widthProperty().bind(whiteboardCanvas.widthProperty());
+        pageClip.heightProperty().bind(whiteboardCanvas.heightProperty());
+        setClip(pageClip);
         setStyle("-fx-background-color: " + containerBgStyle + ";");
         setMinSize(800, 500);
         setPrefSize(800, 500);
@@ -227,7 +236,7 @@ public class WhiteboardPane extends StackPane {
             lastX = px; lastY = py;
             GraphicsContext gc = activeGc();
             if (drawMode == DrawMode.ERASER) {
-                if (annotationMode) {
+                if (annotationMode || isTransparentBackground) {
                     gc.clearRect(px - strokeWidth, py - strokeWidth, strokeWidth * 2, strokeWidth * 2);
                 } else {
                     gc.setStroke(canvasBgColor);
@@ -251,7 +260,7 @@ public class WhiteboardPane extends StackPane {
             double px = e.getX(), py = e.getY();
             currentPoints.add(new double[]{px, py});   // absolute pixels
             GraphicsContext gc = activeGc();
-            if (drawMode == DrawMode.ERASER && annotationMode) {
+            if (drawMode == DrawMode.ERASER && (annotationMode || isTransparentBackground)) {
                 double steps = Math.max(Math.abs(px - lastX), Math.abs(py - lastY));
                 for(int i=1; i<=steps; i++) {
                     double stepX = lastX + (px - lastX) * (i / steps);
@@ -720,8 +729,8 @@ public class WhiteboardPane extends StackPane {
         g.setOnMouseDragged(e -> {
             if (drawMode != DrawMode.SELECT || selectAction != SelectAction.MOVING) return;
             e.consume();
-            double dx = (e.getSceneX() - sDragX) / zoomLevel;
-            double dy = (e.getSceneY() - sDragY) / zoomLevel;
+            double dx = (e.getSceneX() - sDragX) / (zoomLevel * fitScale);
+            double dy = (e.getSceneY() - sDragY) / (zoomLevel * fitScale);
             ShapeData sd = shapeDataMap.get(id);
             if (sd == null) return;
             sd.setX(origX + dx); sd.setY(origY + dy);
@@ -860,8 +869,8 @@ public class WhiteboardPane extends StackPane {
         // Always measure from the press, even after the moving corner changes sides.
         double[][] original = handlePositions(origSdCopy);
         double[] start = original[pressedHandle];
-        double x = start[0] + (event.getSceneX() - sDragX) / zoomLevel;
-        double y = start[1] + (event.getSceneY() - sDragY) / zoomLevel;
+        double x = start[0] + (event.getSceneX() - sDragX) / (zoomLevel * fitScale);
+        double y = start[1] + (event.getSceneY() - sDragY) / (zoomLevel * fitScale);
         if (original.length == 2) {
             // Lines and arrows have ordered endpoints and signed deltas.
             if (pressedHandle == 0) updateShapeGeometry(sd, x, y, original[1][0], original[1][1]);
@@ -1048,7 +1057,7 @@ public class WhiteboardPane extends StackPane {
         if (pts.isEmpty()) return;
         double sw = stroke.getStrokeWidth();   // absolute pixels — no canvas scaling
 
-        if (isEraser && stroke.isAnnotation()) {
+        if (isEraser && (stroke.isAnnotation() || isTransparentBackground)) {
             gc.clearRect(pts.get(0)[0] - sw, pts.get(0)[1] - sw, sw * 2, sw * 2);
             for (int i = 1; i < pts.size(); i++) {
                 double lastXp = pts.get(i-1)[0];
@@ -1065,7 +1074,7 @@ public class WhiteboardPane extends StackPane {
             return;
         }
 
-        if (isEraser && !stroke.isAnnotation()) {
+        if (isEraser) {
             gc.setStroke(canvasBgColor);
             gc.setLineWidth(sw * 2);
         } else {
@@ -1247,8 +1256,30 @@ public class WhiteboardPane extends StackPane {
         // Use the pivot-(0,0) Scale transform instead of setScaleX/Y.
         // setScaleX/Y pivots from node centre, pushing visual bounds into negative
         // coordinates in the parent Group and breaking the centering StackPane layout.
-        scaleTransform.setX(level);
-        scaleTransform.setY(level);
+        scaleTransform.setX(level * fitScale);
+        scaleTransform.setY(level * fitScale);
+    }
+
+    void setFitScale(double scale) {
+        fitScale = scale;
+        setZoom(zoomLevel);
+    }
+
+    /** Slide, ink, shapes and handles all inherit the same pivot and transform.
+     * The natural slide size depends on the deck, never on the local viewport. */
+    void showSlide(Image image) {
+        if (image.isError() || image.getWidth() <= 0 || image.getHeight() <= 0) return;
+        if (slideImage == null) {
+            slideImage = new ImageView();
+            slideImage.setMouseTransparent(true);
+            slideImage.setSmooth(true);
+            slideImage.fitWidthProperty().bind(whiteboardCanvas.widthProperty());
+            slideImage.fitHeightProperty().bind(whiteboardCanvas.heightProperty());
+            getChildren().add(0, slideImage);
+        }
+        double unit = 1280.0 / Math.max(image.getWidth(), image.getHeight());
+        slideImage.setImage(image);
+        setCanvasSize(image.getWidth() * unit, image.getHeight() * unit);
     }
     
     public void setTransparentBackground(boolean transparent) {
