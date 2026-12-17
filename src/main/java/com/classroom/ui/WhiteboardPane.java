@@ -337,22 +337,9 @@ public class WhiteboardPane extends StackPane {
                 shapeDragY = e.getY();
                 startPreview(e.getX(), e.getY());
 
-                // For non-TEXT shapes: create a zero-size shape immediately and broadcast SHAPE_ADD.
-                // This lets students see the shape appear and stretch in real time as the teacher drags.
-                if (drawMode != DrawMode.SHAPE_TEXT) {
-                    ShapeData earlyShape = createShapeFromBounds(
-                        shapeDragX, shapeDragY, shapeDragX, shapeDragY);
-                    if (earlyShape != null) {
-                        // Add to internal maps without recording history yet.
-                        // History is recorded in finalizeShape() so undo still works as one atomic action.
-                        shapeDataMap.put(earlyShape.getId(), earlyShape);
-                        Group g = buildGroup(earlyShape);
-                        shapeNodeMap.put(earlyShape.getId(), g);
-                        shapeOverlayPane.getChildren().add(g);
-                        currentDragShapeId = earlyShape.getId();
-                        // The sender serializes later. Never enqueue the mutable drag object.
-                        if (onShapeAdded != null) onShapeAdded.accept(earlyShape.copy());
-                    }
+                // A directionless arrow has no geometry to display or share yet.
+                if (drawMode != DrawMode.SHAPE_TEXT && drawMode != DrawMode.SHAPE_ARROW) {
+                    beginShape(shapeDragX, shapeDragY);
                 }
             }
         });
@@ -360,6 +347,10 @@ public class WhiteboardPane extends StackPane {
             if (!e.isPrimaryButtonDown()) return;
             e.consume(); // prevent ScrollPane from panning
             if (drawMode != DrawMode.FREEHAND && drawMode != DrawMode.ERASER && drawMode != DrawMode.SELECT) {
+                if (drawMode == DrawMode.SHAPE_ARROW && currentDragShapeId == null) {
+                    if (e.getX() != shapeDragX || e.getY() != shapeDragY) beginShape(e.getX(), e.getY());
+                    return;
+                }
                 updatePreview(e.getX(), e.getY());
 
                 // Update the tracked shape geometry and broadcast SHAPE_UPDATE (throttled)
@@ -385,6 +376,15 @@ public class WhiteboardPane extends StackPane {
         });
     }
 
+    private void beginShape(double x, double y) {
+        ShapeData shape = createShapeFromBounds(shapeDragX, shapeDragY, x, y);
+        if (shape == null) return;
+        currentDragShapeId = shape.getId();
+        shapeDataMap.put(currentDragShapeId, shape);
+        rebuildNode(shape);
+        if (onShapeAdded != null) onShapeAdded.accept(shape.copy());
+    }
+
     // ── Shape preview (dashed outline while dragging) ─────────────────────────
     private void startPreview(double x, double y) {
         if (previewNode != null) shapeOverlayPane.getChildren().remove(previewNode);
@@ -408,16 +408,6 @@ public class WhiteboardPane extends StackPane {
                 ln.getStrokeDashArray().addAll(6.0, 3.0);
                 previewNode = ln; break;
             }
-            case SHAPE_ARROW: {
-                Group grp = new Group();
-                Line ln = new Line(x, y, x, y);
-                ln.setStroke(c); ln.setStrokeWidth(strokeWidth);
-                ln.getStrokeDashArray().addAll(6.0, 3.0);
-                Polygon head = new Polygon();
-                head.setFill(c); head.setStroke(c); head.setStrokeWidth(1);
-                grp.getChildren().addAll(ln, head);
-                previewNode = grp; break;
-            }
             default: return;
         }
         shapeOverlayPane.getChildren().add(previewNode);
@@ -437,16 +427,6 @@ public class WhiteboardPane extends StackPane {
         } else if (previewNode instanceof Line) {
             Line ln = (Line) previewNode;
             ln.setEndX(x); ln.setEndY(y);
-        } else if (previewNode instanceof Group) {
-            Group grp = (Group) previewNode;
-            Line ln = (Line) grp.getChildren().get(0);
-            Polygon head = (Polygon) grp.getChildren().get(1);
-            double size = 14 + strokeWidth * 1.5;
-            double angle = Math.atan2(y - shapeDragY, x - shapeDragX);
-            double lineEndX = x - (size * 0.5) * Math.cos(angle);
-            double lineEndY = y - (size * 0.5) * Math.sin(angle);
-            ln.setEndX(lineEndX); ln.setEndY(lineEndY);
-            head.getPoints().setAll(computeArrowhead(shapeDragX, shapeDragY, x, y, size));
         }
     }
 
@@ -482,8 +462,11 @@ public class WhiteboardPane extends StackPane {
                 updateShapeGeometry(sd, shapeDragX, shapeDragY, x, y);
 
                 // Min-size guard: silently remove tiny accidental shapes (click without drag)
-                boolean tooSmall = (sd.getType() == ShapeType.RECT || sd.getType() == ShapeType.ELLIPSE)
-                        && (sd.getW() < 5 || sd.getH() < 5);
+                boolean tooSmall = switch (sd.getType()) {
+                    case RECT, ELLIPSE -> sd.getW() < 5 || sd.getH() < 5;
+                    case LINE, ARROW -> sd.getW() == 0 && sd.getH() == 0;
+                    default -> false;
+                };
 
                 if (tooSmall) {
                     // Remove locally
@@ -597,21 +580,15 @@ public class WhiteboardPane extends StackPane {
                 break;
             }
             case ARROW: {
-                double ex = sd.getX() + sd.getW(), ey = sd.getY() + sd.getH();
-                double size = 14 + sd.getStrokeWidth() * 1.5;
-                double angle  = Math.atan2(ey - sd.getY(), ex - sd.getX());
-                
-                double lineEndX = ex - (size * 0.5) * Math.cos(angle);
-                double lineEndY = ey - (size * 0.5) * Math.sin(angle);
-
-                Line ln = new Line(sd.getX(), sd.getY(), lineEndX, lineEndY);
-                ln.setStroke(c); ln.setStrokeWidth(sd.getStrokeWidth());
+                Line ln = new Line();
+                ln.setStroke(c);
+                ln.setStrokeWidth(sd.getStrokeWidth());
                 ln.setStrokeLineCap(StrokeLineCap.BUTT);
-                
                 Polygon head = new Polygon();
-                head.getPoints().addAll(computeArrowhead(sd.getX(), sd.getY(), ex, ey, size));
-                head.setFill(c); head.setStroke(c); head.setStrokeWidth(1);
+                head.setFill(c);
+                head.setStroke(c);
                 g.getChildren().addAll(ln, head);
+                positionArrow(g, sd);
                 break;
             }
             case TEXT: {
@@ -671,23 +648,7 @@ public class WhiteboardPane extends StackPane {
                 }
                 break;
             case ARROW: {
-                double ex2 = sd.getX() + sd.getW(), ey2 = sd.getY() + sd.getH();
-                double size = 14 + sd.getStrokeWidth() * 1.5;
-                double angle  = Math.atan2(ey2 - sd.getY(), ex2 - sd.getX());
-                
-                double lineEndX = ex2 - (size * 0.5) * Math.cos(angle);
-                double lineEndY = ey2 - (size * 0.5) * Math.sin(angle);
-
-                for (javafx.scene.Node n : g.getChildren()) {
-                    if (n instanceof Line) {
-                        Line ln = (Line) n;
-                        ln.setStartX(sd.getX()); ln.setStartY(sd.getY());
-                        ln.setEndX(lineEndX); ln.setEndY(lineEndY);
-                    } else if (n instanceof Polygon) {
-                        Polygon head = (Polygon) n;
-                        head.getPoints().setAll(computeArrowhead(sd.getX(), sd.getY(), ex2, ey2, size));
-                    }
-                }
+                positionArrow(g, sd);
                 break;
             }
             case TEXT:
@@ -1226,6 +1187,22 @@ public class WhiteboardPane extends StackPane {
     private static String toHex(Color c) {
         return String.format("#%02X%02X%02X",
                 (int)(c.getRed()*255), (int)(c.getGreen()*255), (int)(c.getBlue()*255));
+    }
+
+    private static void positionArrow(Group group, ShapeData sd) {
+        double length = Math.hypot(sd.getW(), sd.getH());
+        group.setVisible(length > 0);
+        if (length == 0) return;
+        double size = Math.min(length, 14 + sd.getStrokeWidth() * 1.5);
+        double x = sd.getX(), y = sd.getY();
+        double endX = x + sd.getW(), endY = y + sd.getH();
+        Line shaft = (Line) group.getChildren().get(0);
+        Polygon head = (Polygon) group.getChildren().get(1);
+        shaft.setStartX(x);
+        shaft.setStartY(y);
+        shaft.setEndX(endX - size * 0.5 * sd.getW() / length);
+        shaft.setEndY(endY - size * 0.5 * sd.getH() / length);
+        head.getPoints().setAll(computeArrowhead(x, y, endX, endY, size));
     }
 
     /** Computes the 3 vertices of an arrowhead triangle at the end of line (x1,y1) → (x2,y2). */
