@@ -102,16 +102,7 @@ public class TeacherUI {
     private ZoomView fileView;
 
     // ── Per-slide markings store (PPT export) ─────────────────────────────────
-    private final Map<Integer, SavedSlideMarkings> slideMarkingsMap = new HashMap<>();
-
-    private static class SavedSlideMarkings {
-        final List<StrokeData> strokes;
-        final List<ShapeData>  shapes;
-        SavedSlideMarkings(List<StrokeData> strokes, List<ShapeData> shapes) {
-            this.strokes = strokes;
-            this.shapes  = shapes;
-        }
-    }
+    private final Map<Integer, WhiteboardPane.SlideState> slideMarkingsMap = new HashMap<>();
 
     // Phase 5 — File sharing UI refs
     private final java.util.concurrent.ExecutorService fileSender =
@@ -661,12 +652,12 @@ public class TeacherUI {
             File outputFile = fc.showSaveDialog(exportPptBtn.getScene().getWindow());
             if (outputFile == null) return;
 
-            // Flatten per-slide maps (SavedSlideMarkings is private to TeacherUI)
+            // Only visible contents are exported.
             Map<Integer, List<StrokeData>> strokesPerSlide = new HashMap<>();
             Map<Integer, List<ShapeData>>  shapesPerSlide  = new HashMap<>();
             slideMarkingsMap.forEach((idx, m) -> {
-                strokesPerSlide.put(idx, m.strokes);
-                shapesPerSlide.put(idx, m.shapes);
+                strokesPerSlide.put(idx, m.contents().strokes);
+                shapesPerSlide.put(idx, m.contents().shapes);
             });
 
             exportPptBtn.setDisable(true);
@@ -934,40 +925,22 @@ public class TeacherUI {
     }
 
     private void saveSlideMarkings(int idx) {
-        WhiteboardPane.FullState state = pptWhiteboardPane.getFullState();
-        List<StrokeData> strokes = new ArrayList<>(state.strokes);
-        List<ShapeData> shapes = state.shapes;
-        if (!strokes.isEmpty() || !shapes.isEmpty()) {
-            slideMarkingsMap.put(idx, new SavedSlideMarkings(strokes, shapes));
-        } else {
-            slideMarkingsMap.remove(idx); // Clear if user erased everything
-        }
+        slideMarkingsMap.put(idx, pptWhiteboardPane.saveSlide());
     }
 
     private void restoreCurrentSlideMarkings() {
         if (pptService == null || !pptService.isLoaded()) return;
-        int idx = pptService.getCurrentIndex();
-        SavedSlideMarkings saved = slideMarkingsMap.get(idx);
-        if (saved != null) {
-            WhiteboardPane.FullState state = new WhiteboardPane.FullState(
-                    pptWhiteboardPane.getCanvasW(),
-                    pptWhiteboardPane.getCanvasH(),
-                    saved.strokes,
-                    saved.shapes
-            );
-            pptWhiteboardPane.applyFullState(state);
-            
-            // Sync the restored state to all students
-            if (server != null) {
-                server.broadcast(new Message(MessageType.FULL_STATE, state, "Teacher_PPT"));
-            }
+        var saved = slideMarkingsMap.get(pptService.getCurrentIndex());
+        if (saved == null) return;
+        pptWhiteboardPane.restoreSlide(saved);
+        if (server != null) {
+            server.broadcast(new Message(MessageType.FULL_STATE, saved.contents(), "Teacher_PPT"));
         }
     }
 
     private void displayAndBroadcastSlide(SlideData sd) {
         if (sd == null) return;
-        pptWhiteboardPane.clearWhiteboard();
-        pptWhiteboardPane.clearAnnotations();
+        pptWhiteboardPane.resetSlide();
         if (server != null) {
             server.broadcast(new Message(MessageType.WHITEBOARD_CLEAR, null, "Teacher_PPT"));
             server.broadcast(new Message(MessageType.ANNOTATION_CLEAR, null, "Teacher_PPT"));

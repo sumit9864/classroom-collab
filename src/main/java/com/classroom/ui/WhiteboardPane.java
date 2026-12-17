@@ -20,7 +20,6 @@ import javafx.scene.text.Text;
 
 import java.util.*;
 import java.util.function.Consumer;
-import java.util.stream.Collectors;
 
 public class WhiteboardPane extends StackPane {
 
@@ -65,23 +64,31 @@ public class WhiteboardPane extends StackPane {
     private boolean isTransparentBackground = false;
 
     // ── Unified Action History ────────────────────────────────────────────────
-    public static class BoardAction {
-        public enum Type { STROKE, SHAPE_ADD, SHAPE_UPDATE, SHAPE_REMOVE }
-        public final Type type;
-        public final StrokeData stroke;
-        public final ShapeData shape;
-        public final ShapeData oldShape;
+    // Only layer clears store a snapshot. Other actions keep a single edit.
+    private record BoardAction(Type type, StrokeData stroke, ShapeData shape,
+                               ShapeData oldShape, FullState before, int position) {
+        enum Type { STROKE, SHAPE_ADD, SHAPE_UPDATE, SHAPE_REMOVE, CLEAR_BOARD, CLEAR_ANNOTATIONS }
 
-        public BoardAction(Type type, StrokeData stroke, ShapeData shape, ShapeData oldShape) {
-            this.type = type; this.stroke = stroke; this.shape = shape; this.oldShape = oldShape;
+        BoardAction(Type type, StrokeData stroke, ShapeData shape, ShapeData oldShape) {
+            this(type, stroke, shape, oldShape, null, -1);
         }
+    }
 
-        public boolean isAnnotation() {
-            if (type == Type.STROKE && stroke != null) return stroke.isAnnotation();
-            if (shape != null) return shape.isAnnotation();
-            if (oldShape != null) return oldShape.isAnnotation();
-            return false;
-        }
+    // The teacher keeps history even on a slide whose last action was Clear.
+    record SlideState(FullState contents, List<BoardAction> undo, List<BoardAction> redo) {}
+
+    SlideState saveSlide() {
+        return new SlideState(getFullState(), List.copyOf(history), List.copyOf(redoStack));
+    }
+
+    void restoreSlide(SlideState saved) {
+        applyFullState(saved.contents);
+        history.addAll(saved.undo);
+        redoStack.addAll(saved.redo);
+    }
+
+    void resetSlide() {
+        applyFullState(new FullState(getCanvasW(), getCanvasH(), List.of(), List.of()));
     }
 
     // Both roles replay committed strokes (including erasers) in draw order.
@@ -90,7 +97,6 @@ public class WhiteboardPane extends StackPane {
     private static final int UNDO_LIMIT = 100;
     private final LinkedList<BoardAction> history   = new LinkedList<>();
     private final LinkedList<BoardAction> redoStack = new LinkedList<>();
-    private boolean isUndoRedo = false;
 
     // ── Serializable full-state snapshot for late-join sync ───────────────────
     public static class FullState implements java.io.Serializable {
@@ -700,16 +706,13 @@ public class WhiteboardPane extends StackPane {
         }
     }
 
-    /** Full rebuild — used only for network-received updates (no ongoing drag). */
+    /** Keep the shape at its original depth when editing or undoing. */
     private void rebuildNode(ShapeData sd) {
-        Group old = shapeNodeMap.remove(sd.getId());
-        if (old != null) shapeOverlayPane.getChildren().remove(old);
         Group fresh = buildGroup(sd);
-        shapeNodeMap.put(sd.getId(), fresh);
-        shapeOverlayPane.getChildren().add(fresh);
-        // Keep handles on top
-        shapeOverlayPane.getChildren().removeAll(handles);
-        shapeOverlayPane.getChildren().addAll(handles);
+        Group old = shapeNodeMap.put(sd.getId(), fresh);
+        int index = old == null ? -1 : shapeOverlayPane.getChildren().indexOf(old);
+        if (index >= 0) shapeOverlayPane.getChildren().set(index, fresh);
+        else shapeOverlayPane.getChildren().add(shapeDataMap.size() - 1, fresh);
     }
 
     // ── Interactive move (teacher SELECT mode) ────────────────────────────────
@@ -771,6 +774,7 @@ public class WhiteboardPane extends StackPane {
             dlg.setContentText("Text:");
             Optional<String> res = dlg.showAndWait();
             if (!res.isPresent() || res.get().isBlank()) return;
+            if (Objects.equals(sd.getText(), res.get())) return;
             sd.setText(res.get());
             syncNodeFromData(sd);
             recordAction(new BoardAction(BoardAction.Type.SHAPE_UPDATE, null, sd.copy(), oldSdCopy));
@@ -902,30 +906,43 @@ public class WhiteboardPane extends StackPane {
 
     // ── Public shape API (student receives these via network) ─────────────────
     public void addShape(ShapeData sd) {
-        recordAction(new BoardAction(BoardAction.Type.SHAPE_ADD, null, sd.copy(), null));
+        if (shapeDataMap.containsKey(sd.getId())) {
+            updateShape(sd);
+            return;
+        }
+        if (teacherMode) recordAction(new BoardAction(BoardAction.Type.SHAPE_ADD, null, sd.copy(), null));
         shapeDataMap.put(sd.getId(), sd);
-        Group g = buildGroup(sd);
-        shapeNodeMap.put(sd.getId(), g);
-        shapeOverlayPane.getChildren().add(g);
+        rebuildNode(sd);
     }
 
     public void updateShape(ShapeData sd) {
-        ShapeData oldSd = shapeDataMap.get(sd.getId());
-        if (oldSd != null) {
-            recordAction(new BoardAction(BoardAction.Type.SHAPE_UPDATE, null, sd.copy(), oldSd.copy()));
+        ShapeData old = shapeDataMap.get(sd.getId());
+        if (old == null) {
+            addShape(sd);
+            return;
+        }
+        if (teacherMode) {
+            if (old.getType() == sd.getType() && old.isAnnotation() == sd.isAnnotation()
+                    && old.getX() == sd.getX() && old.getY() == sd.getY()
+                    && old.getW() == sd.getW() && old.getH() == sd.getH()
+                    && old.getStrokeWidth() == sd.getStrokeWidth() && old.getFontSize() == sd.getFontSize()
+                    && Objects.equals(old.getStrokeHex(), sd.getStrokeHex())
+                    && Objects.equals(old.getText(), sd.getText())) return;
+            recordAction(new BoardAction(BoardAction.Type.SHAPE_UPDATE, null, sd.copy(), old.copy()));
         }
         shapeDataMap.put(sd.getId(), sd);
-        rebuildNode(sd); // full rebuild for network-received updates
+        rebuildNode(sd);
+        if (sd.getId().equals(selectedShapeId)) updateHandles();
     }
 
     public void removeShape(String id) {
-        ShapeData oldSd = shapeDataMap.get(id);
-        if (oldSd != null) {
-            recordAction(new BoardAction(BoardAction.Type.SHAPE_REMOVE, null, oldSd.copy(), null));
+        ShapeData old = shapeDataMap.get(id);
+        if (old == null) return;
+        if (teacherMode) {
+            int index = new ArrayList<>(shapeDataMap.keySet()).indexOf(id);
+            recordAction(new BoardAction(BoardAction.Type.SHAPE_REMOVE, null, old.copy(), null, null, index));
         }
-        Group g = shapeNodeMap.remove(id);
-        if (g != null) shapeOverlayPane.getChildren().remove(g);
-        shapeDataMap.remove(id);
+        silentRemoveShape(id);
     }
 
     /** Teacher clicked "Delete Shape" button. */
@@ -950,31 +967,37 @@ public class WhiteboardPane extends StackPane {
         return java.util.Collections.unmodifiableMap(shapeDataMap);
     }
 
-    /** Replace the board on student sync, teacher undo/redo sync or PPT slide restore. */
+    /** Received snapshots never create local undo history. */
     public void applyFullState(FullState state) {
-        clearStrokeProgress();
         history.clear();
         redoStack.clear();
-        liveStrokes.clear();
-        new ArrayList<>(shapeDataMap.keySet()).forEach(this::silentRemoveShape);
-
-        // Install the new strokes first so resizing repaints exactly once.
-        for (StrokeData stroke : state.strokes) recordStroke(stroke);
-        setCanvasSize(state.canvasW, state.canvasH);
-        for (ShapeData sd : state.shapes) {
-            silentAddShape(sd);
-            if (teacherMode) {
-                recordAction(new BoardAction(BoardAction.Type.SHAPE_ADD, null, sd.copy(), null));
-            }
-        }
+        replaceContents(state, true);
     }
 
-    // \u2500\u2500 Mode switch \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+    private void replaceContents(FullState state, boolean resize) {
+        clearStrokeProgress();
+        currentPoints.clear();
+        currentDragShapeId = null;
+        previewNode = null;
+        selectAction = SelectAction.NONE;
+        origSdCopy = null;
+        selectedShapeId = null;
+        handles.clear();
+        shapeOverlayPane.getChildren().clear();
+        shapeNodeMap.clear();
+        shapeDataMap.clear();
+        liveStrokes.clear();
+        liveStrokes.addAll(state.strokes);
+        if (resize) setCanvasSize(state.canvasW, state.canvasH);
+        else redrawAll();
+        for (ShapeData sd : state.shapes) silentAddShape(sd);
+    }
+
     public void setDrawMode(DrawMode mode) {
         this.drawMode = mode;
         boolean shapeOrSelect = (mode != DrawMode.FREEHAND && mode != DrawMode.ERASER);
         shapeOverlayPane.setMouseTransparent(!shapeOrSelect || !teacherMode);
-        if (!shapeOrSelect) {
+        if (mode != DrawMode.SELECT) {
             clearHandles();
             selectedShapeId = null;
         }
@@ -989,15 +1012,14 @@ public class WhiteboardPane extends StackPane {
      * post-operation FullState. Building student-local history would cause the
      * student's undo() calls to diverge from the teacher's state.
      */
-    public void recordAction(BoardAction action) {
+    private void recordAction(BoardAction action) {
         if (!teacherMode) return;   // ← student boards never record history
-        if (isUndoRedo) return;
         history.addLast(action);
         if (history.size() > UNDO_LIMIT) history.removeFirst();
         redoStack.clear();
     }
 
-    public void recordStroke(StrokeData stroke) {
+    private void recordStroke(StrokeData stroke) {
         liveStrokes.add(stroke);
         if (teacherMode) recordAction(new BoardAction(BoardAction.Type.STROKE, stroke, null, null));
     }
@@ -1091,88 +1113,64 @@ public class WhiteboardPane extends StackPane {
         gc.stroke();
     }
 
-    public void clearWhiteboard() {
+    public void clearWhiteboard() { clearLayer(false, true); }
+
+    public void clearAnnotations() { clearLayer(true, true); }
+
+    private void clearLayer(boolean annotations, boolean remember) {
         clearStrokeProgress();
-        if (isTransparentBackground) {
-            wbGc.clearRect(0, 0, getCanvasW(), getCanvasH());
-        } else {
-            wbGc.setFill(canvasBgColor);
-            wbGc.fillRect(0, 0, getCanvasW(), getCanvasH());
+        var ids = shapeDataMap.values().stream().filter(s -> s.isAnnotation() == annotations)
+                .map(ShapeData::getId).toList();
+        // Clearing an empty layer must keep any pending redo.
+        if (ids.isEmpty() && liveStrokes.stream().noneMatch(s -> s.isAnnotation() == annotations)) return;
+        if (teacherMode && remember) {
+            var type = annotations ? BoardAction.Type.CLEAR_ANNOTATIONS : BoardAction.Type.CLEAR_BOARD;
+            recordAction(new BoardAction(type, null, null, null, getFullState(), -1));
         }
-        liveStrokes.removeIf(stroke -> !stroke.isAnnotation());
-        history.removeIf(a -> !a.isAnnotation());
-        redoStack.removeIf(a -> !a.isAnnotation());
-        
-        List<String> toRemove = shapeDataMap.values().stream()
-                .filter(s -> !s.isAnnotation()).map(ShapeData::getId).collect(Collectors.toList());
-        toRemove.forEach(this::silentRemoveShape);
+        liveStrokes.removeIf(s -> s.isAnnotation() == annotations);
+        ids.forEach(this::silentRemoveShape);
+        redrawAll();
     }
 
-    public void clearAnnotations() {
-        clearStrokeProgress();
-        annGc.clearRect(0, 0, getCanvasW(), getCanvasH());
-        annGc.beginPath();
-        liveStrokes.removeIf(StrokeData::isAnnotation);
-        history.removeIf(BoardAction::isAnnotation);
-        redoStack.removeIf(BoardAction::isAnnotation);
-        
-        List<String> toRemove = shapeDataMap.values().stream()
-                .filter(ShapeData::isAnnotation).map(ShapeData::getId).collect(Collectors.toList());
-        toRemove.forEach(this::silentRemoveShape);
-    }
-
-    /**
-     * Performs one undo on the teacher's board and returns the resulting FullState
-     * for broadcast to students. Returns null if history is empty (nothing to undo).
-     * MUST only be called on teacher-side boards (teacherMode=true).
-     */
     public FullState undo() {
         if (history.isEmpty()) return null;
         BoardAction action = history.removeLast();
         redoStack.addLast(action);
-        // Cap: cannot exceed the history limit (you can't undo more than you recorded).
-        if (redoStack.size() > UNDO_LIMIT) redoStack.removeFirst();
-        isUndoRedo = true;
-        try {
-            switch (action.type) {
-                case STROKE:
-                    // Undo is LIFO, so this is always the last remaining stroke.
-                    liveStrokes.remove(liveStrokes.size() - 1);
-                    redrawAll();
-                    break;
-                case SHAPE_ADD:    silentRemoveShape(action.shape.getId()); break;
-                case SHAPE_UPDATE: silentUpdateShape(action.oldShape); break;
-                case SHAPE_REMOVE: silentAddShape(action.shape); break;
+        switch (action.type) {
+            case STROKE -> {
+                liveStrokes.remove(liveStrokes.size() - 1);
+                redrawAll();
             }
-        } finally {
-            isUndoRedo = false;
+            case SHAPE_ADD -> silentRemoveShape(action.shape.getId());
+            case SHAPE_UPDATE -> silentUpdateShape(action.oldShape);
+            case SHAPE_REMOVE -> {
+                List<ShapeData> ordered = new ArrayList<>(shapeDataMap.values());
+                ordered.add(action.position, action.shape.copy());
+                shapeDataMap.clear();
+                for (ShapeData sd : ordered) shapeDataMap.put(sd.getId(), sd);
+                Group group = buildGroup(action.shape);
+                shapeNodeMap.put(action.shape.getId(), group);
+                shapeOverlayPane.getChildren().add(action.position, group);
+            }
+            case CLEAR_BOARD, CLEAR_ANNOTATIONS -> replaceContents(action.before, false);
         }
         return getFullState();
     }
 
-    /**
-     * Performs one redo on the teacher's board and returns the resulting FullState
-     * for broadcast to students. Returns null if redoStack is empty (nothing to redo).
-     * MUST only be called on teacher-side boards (teacherMode=true).
-     */
     public FullState redo() {
         if (redoStack.isEmpty()) return null;
         BoardAction action = redoStack.removeLast();
         history.addLast(action);
-        if (history.size() > UNDO_LIMIT) history.removeFirst();
-        isUndoRedo = true;
-        try {
-            switch (action.type) {
-                case STROKE:
-                    liveStrokes.add(action.stroke);
-                    drawStrokeOnly(action.stroke);
-                    break;
-                case SHAPE_ADD:    silentAddShape(action.shape); break;
-                case SHAPE_UPDATE: silentUpdateShape(action.shape); break;
-                case SHAPE_REMOVE: silentRemoveShape(action.shape.getId()); break;
+        switch (action.type) {
+            case STROKE -> {
+                liveStrokes.add(action.stroke);
+                drawStrokeOnly(action.stroke);
             }
-        } finally {
-            isUndoRedo = false;
+            case SHAPE_ADD -> silentAddShape(action.shape);
+            case SHAPE_UPDATE -> silentUpdateShape(action.shape);
+            case SHAPE_REMOVE -> silentRemoveShape(action.shape.getId());
+            case CLEAR_BOARD -> clearLayer(false, false);
+            case CLEAR_ANNOTATIONS -> clearLayer(true, false);
         }
         return getFullState();
     }
@@ -1193,9 +1191,7 @@ public class WhiteboardPane extends StackPane {
     private void silentAddShape(ShapeData sd) {
         ShapeData copy = sd.copy();
         shapeDataMap.put(copy.getId(), copy);
-        Group g = buildGroup(copy);
-        shapeNodeMap.put(copy.getId(), g);
-        shapeOverlayPane.getChildren().add(g);
+        rebuildNode(copy);
     }
 
     private void redrawAll() {
