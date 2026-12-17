@@ -53,7 +53,8 @@ public class WhiteboardPane extends StackPane {
     private Color  currentColor       = Color.BLACK;
     private Color  canvasBgColor      = Color.WHITE;        // canvas fill (theme-aware)
     private String containerBgStyle   = "#e0e0e0";          // outer pane bg (theme-aware)
-    private double strokeWidth     = 2.0;
+    static final double DEFAULT_STROKE_WIDTH = 3.0;
+    private double strokeWidth = DEFAULT_STROKE_WIDTH;
     private double zoomLevel       = 1.0;
     private double fitScale        = 1.0;
     private ImageView slideImage;

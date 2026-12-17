@@ -289,7 +289,7 @@ public class TeacherUI {
             pptWhiteboardPane.setCurrentColor(colorPicker.getValue());
         });
 
-        Slider widthSlider = new Slider(1, 12, 2);
+        Slider widthSlider = new Slider(1, 12, WhiteboardPane.DEFAULT_STROKE_WIDTH);
         widthSlider.setShowTickLabels(true);
         widthSlider.setMajorTickUnit(4);
         widthSlider.setPrefWidth(90);
@@ -299,7 +299,7 @@ public class TeacherUI {
         });
 
         ComboBox<String> sizeCombo = new ComboBox<>();
-        sizeCombo.getItems().addAll("800x500 (Default)", "1024x768 (Medium)", "1280x720 (Large)", "1920x1080 (HD)");
+        sizeCombo.getItems().addAll("800x500 (Small)", "1024x768 (Medium)", "1280x720 (Large)", "1920x1080 (HD)");
         sizeCombo.setValue("1280x720 (Large)");
         sizeCombo.setOnAction(e -> {
             String val = sizeCombo.getValue();
@@ -363,7 +363,9 @@ public class TeacherUI {
         });
         Label sizeLbl  = new Label("Canvas:"); sizeLbl.getStyleClass().add("lbl-section");
         Label colorLbl = new Label("Color:");  colorLbl.getStyleClass().add("lbl-section");
-        Label widthLbl = new Label("Width:");  widthLbl.getStyleClass().add("lbl-section");
+        Label widthLbl = new Label();
+        widthLbl.getStyleClass().add("lbl-section");
+        widthLbl.textProperty().bind(widthSlider.valueProperty().asString("Width: %.1f"));
         Label modeLbl  = new Label("Mode:");   modeLbl.getStyleClass().add("lbl-section");
 
         sizeCombo.setTooltip(new Tooltip("Whiteboard dimensions. Slides use their own aspect ratio."));

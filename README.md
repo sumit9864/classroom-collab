@@ -13,6 +13,7 @@ A LAN-based real-time classroom collaboration desktop app where a teacher hosts 
 - **PPT Export with Markings** — Teacher can export the annotated presentation as a new `.pptx` file with all whiteboard drawings baked in as native PowerPoint shapes.
 - **Real-Time Code Sharing** — A shared code editor panel where the teacher can type and broadcast code snippets live to all students.
 - **File Sharing** — Teacher can select and send one or more files of any type to all connected students simultaneously. Students can save files individually or download everything as a ZIP archive.
+- **Zoom on every tab** — Teachers and students can adjust each tab independently. The zoom controls stay at the bottom of the window.
 - **Live Student List** — The teacher sees a live roster of all connected students, updated automatically as students join or leave.
 - **Light / Dark Theme** — Toggle between a light and dark UI theme at any time during the session.
 
@@ -34,7 +35,7 @@ A LAN-based real-time classroom collaboration desktop app where a teacher hosts 
 
 ## Architecture Overview
 
-The app uses a direct TCP server/client model entirely within the local network. The teacher's machine runs a `ServerSocket` that accepts one TCP connection per student, each handled by a dedicated `ClientHandler` thread. All data — whiteboard strokes, shapes, slide images, code, and files — is wrapped in serialized `Message` objects containing a `MessageType` enum and a typed payload, then dispatched via a prioritized async broadcast queue. Students are purely receive-only; they connect as clients, receive a full state snapshot on join, and then receive incremental updates in real time. All state is held in memory for the duration of the session and is discarded when the session ends.
+The app uses a direct TCP server/client model entirely within the local network. The teacher's machine runs a `ServerSocket` that accepts one TCP connection per student, each handled by a dedicated `ClientHandler` thread. All data — whiteboard strokes, shapes, slide images, code, and files — is wrapped in serialized `Message` objects containing a `MessageType` enum and a typed payload, then dispatched via a prioritized async broadcast queue. Students are purely receive-only; they connect as clients, receive a full state snapshot on join, and then receive incremental updates in real time. The session lives in memory. The student app writes incoming file data to temporary files until you save a copy or close the session.
 
 ---
 
@@ -48,41 +49,62 @@ The app uses a direct TCP server/client model entirely within the local network.
 
 ## Build
 
-Clone the repository and run:
+Open a terminal in the extracted project folder containing `pom.xml` and run the following command.
 
 ```bash
-mvn package
+mvn clean package
 ```
 
-This compiles all sources, runs the test suite, and produces a self-contained executable fat JAR at:
+This compiles the sources, runs the unit tests and produces the executable JAR shown below.
 
 ```
 target/classroom-collab-1.0-SNAPSHOT.jar
 ```
 
-To only compile and run tests without packaging:
+To run just the unit tests, use the following command.
 
 ```bash
 mvn test
+```
+
+To also exercise the login windows, zoom controls, local TCP transfers and PowerPoint export, run the JavaFX integration tests on a desktop with a display. The tests start their own teacher and student sessions.
+
+```bash
+mvn -Dtest=ClassroomUiIT test
 ```
 
 ---
 
 ## Run
 
-Both the teacher and students use the **same JAR**. The role (Teacher or Student) is selected on the login screen at startup.
+Use this version of the app on both the teacher and student computers. Select the role at login.
 
 ### Launch the application
+
+With JDK 17 and Maven installed, you can start directly from the project folder.
+
+```bash
+mvn clean javafx:run
+```
+
+You can also launch the packaged JAR after building it. Maven bundles JavaFX for the build platform. Build separately on Windows and Linux if your classroom uses both.
 
 ```bash
 java -jar target/classroom-collab-1.0-SNAPSHOT.jar
 ```
 
-> **Note:** Because JavaFX modules are bundled in the fat JAR via the Shade plugin, no separate JavaFX SDK installation is required.
+### Zoom and canvas size
+
+Choose a tab and click **Zoom −** or **Zoom +** at the bottom of the window. Each click changes the view by 10 percentage points, from 50% to 300%. Click the percentage to return to 100%. Each tab remembers your setting for the session, even when the teacher locks tab selection.
+
+- **Whiteboard** scales the drawing area. Changing the canvas dimensions can temporarily hide markings outside the new edges. Expanding the canvas shows them again.
+- **PPT Sharing** fits the slide at 100%. The slide and all its markings zoom together. Zooming or resizing the window leaves the drawing coordinates and exported positions unchanged. The canvas-size selector applies only to the whiteboard.
+- **Code Sharing** scales text and line numbers together. Copying or sharing code preserves the text.
+- **File Sharing** scales the file list, progress indicators and controls. File contents stay unchanged.
 
 ### Teacher (Host a Session)
 
-1. Launch the JAR.
+1. Launch the application.
 2. Select **Teacher — Host a Session** on the login screen.
 3. Enter a port number (default: **5000**). The port must be unused and open on your firewall.
 4. Click **Start Session**.
@@ -90,7 +112,7 @@ java -jar target/classroom-collab-1.0-SNAPSHOT.jar
 
 ### Student (Join a Session)
 
-1. Launch the JAR on the student's machine.
+1. Launch the application on the student's machine.
 2. Select **Student — Join a Session** on the login screen.
 3. Enter:
    - **Teacher's IP Address** — the local IP of the teacher's machine (e.g. `192.168.1.5`)
@@ -118,6 +140,8 @@ src/main/java/com/classroom/
 │   ├── LoginScreen.java        Role selection and connection screen
 │   ├── TeacherUI.java          Full teacher interface (whiteboard, PPT, code, files)
 │   ├── StudentUI.java          Full student interface (view-only + file saving)
+│   ├── ZoomBar.java            Per-tab zoom controls and code font sizing
+│   ├── ZoomView.java           Scrollable canvas, slide fitting and file view
 │   └── WhiteboardPane.java     Shared canvas component used by both teacher and student
 │
 ├── model/                      Serializable data transfer objects
@@ -131,6 +155,7 @@ src/main/java/com/classroom/
 │
 └── util/                       Shared utilities
     ├── NetworkUtil.java        ObjectStream helpers and deserialization security filter
+    ├── SharedFiles.java        Transfer validation, safe filenames and ZIP creation
     └── PptService.java         .pptx loading, slide rendering, and PPT export
 ```
 
@@ -138,10 +163,8 @@ src/main/java/com/classroom/
 
 ## Known Limitations
 
-These are intentional design constraints, not bugs:
-
 - **LAN only** — There is no relay server, NAT traversal, or internet connectivity. All participants must be on the same local network.
 - **No audio or video** — The app is text, drawing, and file based. Screen sharing and video conferencing are out of scope.
-- **No persistent storage** — All session data (whiteboard state, chat, shared files) exists only in memory for the duration of the session. Nothing is written to a database or saved automatically.
+- **No persistent storage** — Save received files and export marked slides before leaving the session. Session state is discarded on exit.
 - **Single active session** — The teacher application supports one session at a time. Restarting the app starts a fresh session with no prior state.
 - **Students are receive-only** — Students cannot draw on the whiteboard or send content back to the teacher. All content flows from teacher to students.
