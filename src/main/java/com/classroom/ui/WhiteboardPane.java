@@ -3,6 +3,10 @@ package com.classroom.ui;
 import com.classroom.model.ShapeData;
 import com.classroom.model.ShapeData.ShapeType;
 import com.classroom.model.StrokeData;
+import com.classroom.util.InkPath;
+import java.awt.geom.Path2D;
+import java.awt.geom.PathIterator;
+import javafx.scene.transform.Scale;
 import javafx.scene.Cursor;
 import javafx.scene.Group;
 import javafx.scene.canvas.Canvas;
@@ -37,7 +41,7 @@ public class WhiteboardPane extends StackPane {
     private final GraphicsContext wbGc;
     private final GraphicsContext annGc;
 
-    // Student-side temporary canvas that renders the teacher's in-progress stroke.
+    // Temporary canvas for both roles that renders the teacher's in-progress stroke.
     // Lives on top of all other layers. Cleared atomically when the final stroke commits.
     private final Canvas progressOverlayCanvas;
     private final GraphicsContext progressGc;
@@ -117,7 +121,10 @@ public class WhiteboardPane extends StackPane {
 
     // ── Freehand Stroke State ──────────────────────────────────────────────────
     private final List<double[]>         currentPoints = new ArrayList<>();
-    private double lastX, lastY;
+    private InkPath previewInk = new InkPath();
+    private double resolution = 1;
+    private final Scale canvasTransform = new Scale(1, 1, 0, 0);
+    private static final String ERASER = "#00000000";
 
     // ── Shape data & nodes ────────────────────────────────────────────────────
     // Insertion-ordered so z-order is preserved
@@ -194,11 +201,16 @@ public class WhiteboardPane extends StackPane {
         // FREEHAND mode: overlay is transparent so canvas receives events
         shapeOverlayPane.setMouseTransparent(true);
 
+        // Keep logical layout and input independent of backing resolution.
+        for (Canvas layer : List.of(whiteboardCanvas, annotationCanvas, progressOverlayCanvas)) {
+            layer.setManaged(false);
+            layer.getTransforms().add(canvasTransform);
+        }
         getChildren().addAll(whiteboardCanvas, annotationCanvas, shapeOverlayPane, progressOverlayCanvas);
         // Protruding shapes and handles must not change the scrollable page bounds.
         Rectangle pageClip = new Rectangle();
-        pageClip.widthProperty().bind(whiteboardCanvas.widthProperty());
-        pageClip.heightProperty().bind(whiteboardCanvas.heightProperty());
+        pageClip.widthProperty().bind(prefWidthProperty());
+        pageClip.heightProperty().bind(prefHeightProperty());
         setClip(pageClip);
         setStyle("-fx-background-color: " + containerBgStyle + ";");
         setMinSize(800, 500);
@@ -231,97 +243,68 @@ public class WhiteboardPane extends StackPane {
     // ── FREEHAND canvas mouse handlers ────────────────────────────────────────
     private void setupCanvasHandlers() {
         annotationCanvas.setOnMousePressed(e -> {
-            boolean isFree = (drawMode == DrawMode.FREEHAND || drawMode == DrawMode.ERASER);
-            if (!isFree || !e.isPrimaryButtonDown()) return;
-            e.consume(); // prevent ScrollPane from capturing the drag
-            double cw = getCanvasW(), ch = getCanvasH();
-            if (cw == 0 || ch == 0) return;
+            if ((drawMode != DrawMode.FREEHAND && drawMode != DrawMode.ERASER)
+                    || !e.isPrimaryButtonDown()) return;
+            e.consume();
             currentPoints.clear();
-            lastProgressPointIndex = 0;  // reset delta index on every new stroke
-            double px = e.getX(), py = e.getY();
-            currentPoints.add(new double[]{px, py});   // absolute pixels
-            lastX = px; lastY = py;
-            GraphicsContext gc = activeGc();
+            lastProgressPointIndex = 0;
+            lastStrokeProgressNs = 0;
+            clearStrokeProgress();
+            double x = e.getX() / resolution, y = e.getY() / resolution;
+            currentPoints.add(new double[]{x, y});
             if (drawMode == DrawMode.ERASER) {
-                if (annotationMode || isTransparentBackground) {
-                    gc.clearRect(px - strokeWidth, py - strokeWidth, strokeWidth * 2, strokeWidth * 2);
-                } else {
-                    gc.setStroke(canvasBgColor);
-                    gc.setLineWidth(strokeWidth * 2);
-                    gc.setLineCap(StrokeLineCap.ROUND); gc.setLineJoin(StrokeLineJoin.ROUND);
-                    gc.beginPath(); gc.moveTo(px, py);
-                }
+                erase(activeGc(), currentPoints, strokeWidth, annotationMode);
             } else {
-                gc.setStroke(currentColor);
-                gc.setLineWidth(strokeWidth);
-                gc.setLineCap(StrokeLineCap.ROUND); gc.setLineJoin(StrokeLineJoin.ROUND);
-                gc.beginPath(); gc.moveTo(px, py);
+                drawDot(progressGc, currentPoints.get(0), currentColor, strokeWidth);
+                previewInk.append(new Path2D.Double(), x, y);
             }
         });
         annotationCanvas.setOnMouseDragged(e -> {
-            boolean isFree = (drawMode == DrawMode.FREEHAND || drawMode == DrawMode.ERASER);
-            if (!isFree || !e.isPrimaryButtonDown()) return;
-            e.consume(); // prevent ScrollPane from panning
-            double cw = getCanvasW(), ch = getCanvasH();
-            if (cw == 0 || ch == 0) return;
-            double px = e.getX(), py = e.getY();
-            currentPoints.add(new double[]{px, py});   // absolute pixels
-            GraphicsContext gc = activeGc();
-            if (drawMode == DrawMode.ERASER && (annotationMode || isTransparentBackground)) {
-                double steps = Math.max(Math.abs(px - lastX), Math.abs(py - lastY));
-                for(int i=1; i<=steps; i++) {
-                    double stepX = lastX + (px - lastX) * (i / steps);
-                    double stepY = lastY + (py - lastY) * (i / steps);
-                    gc.clearRect(stepX - strokeWidth, stepY - strokeWidth, strokeWidth * 2, strokeWidth * 2);
-                }
-            } else {
-                gc.lineTo(px, py); gc.stroke(); gc.beginPath(); gc.moveTo(px, py);
-            }
-            lastX = px; lastY = py;
-            // Fire STROKE_PROGRESS callback — throttled to ~60fps.
-            // Sends only the NEW delta points since the last progress message so that
-            // payload size stays constant (≈1–3 points) no matter how long the stroke is.
-            if (onStrokeProgress != null) {
-                long now = System.nanoTime();
-                if (now - lastStrokeProgressNs >= STROKE_PROGRESS_INTERVAL_NS) {
+            if (currentPoints.isEmpty() || !e.isPrimaryButtonDown()) return;
+            e.consume();
+            appendPoint(e);
+            long now = System.nanoTime();
+            if (onStrokeProgress != null && now - lastStrokeProgressNs >= STROKE_PROGRESS_INTERVAL_NS) {
+                int from = Math.max(0, lastProgressPointIndex - 1);
+                if (currentPoints.size() - from >= 2) {
+                    onStrokeProgress.accept(strokeFrom(from));
                     lastStrokeProgressNs = now;
-                    // Include the last already-sent point as index 0 of the delta so the
-                    // student's drawOnGc() does moveTo(anchor) → lineTo(new points...).
-                    // Without this one-point overlap every delta starts with a fresh moveTo()
-                    // at the new position, leaving a visible gap and producing the dotted
-                    // broken-stroke artifact. Cost: exactly 1 extra point per message.
-                    int fromIndex = (lastProgressPointIndex > 0)
-                            ? lastProgressPointIndex - 1   // one-point overlap for continuity
-                            : 0;
-                    List<double[]> delta = new ArrayList<>(
-                            currentPoints.subList(fromIndex, currentPoints.size()));
                     lastProgressPointIndex = currentPoints.size();
-                    if (delta.size() >= 2) {   // need at least anchor + 1 new point to draw
-                        StrokeData progressStroke = new StrokeData(
-                            delta,
-                            drawMode == DrawMode.ERASER ? "#00000000" : toHex(currentColor),
-                            strokeWidth,
-                            annotationMode
-                        );
-                        onStrokeProgress.accept(progressStroke);
-                    }
                 }
             }
         });
         annotationCanvas.setOnMouseReleased(e -> {
-            boolean isFree = (drawMode == DrawMode.FREEHAND || drawMode == DrawMode.ERASER);
-            if (!isFree || currentPoints.isEmpty()) return;
-            e.consume(); // prevent ScrollPane from capturing the event
-            // Stroke width stored as absolute pixels; canvas size is always in sync
-            // across the network via CANVAS_RESIZE, so absolute coords are safe.
-            StrokeData stroke = new StrokeData(new ArrayList<>(currentPoints),
-                    drawMode == DrawMode.ERASER ? "#00000000" : toHex(currentColor),
-                    strokeWidth, annotationMode);
-            recordStroke(stroke);
-            if (onStrokeDrawn != null) onStrokeDrawn.accept(stroke);
+            if (currentPoints.isEmpty()) return;
+            e.consume();
+            appendPoint(e);
+            StrokeData stroke = strokeFrom(0);
             currentPoints.clear();
-            activeGc().setGlobalBlendMode(javafx.scene.effect.BlendMode.SRC_OVER);
+            clearStrokeProgress();
+            recordStroke(stroke);
+            // Erasing already affected the target. Paint final pen strokes in one pass.
+            if (!ERASER.equals(stroke.getColorHex())) drawStrokeOnly(stroke);
+            if (onStrokeDrawn != null) onStrokeDrawn.accept(stroke);
         });
+    }
+
+    private StrokeData strokeFrom(int from) {
+        return new StrokeData(new ArrayList<>(currentPoints.subList(from, currentPoints.size())),
+                drawMode == DrawMode.ERASER ? ERASER : toHex(currentColor), strokeWidth, annotationMode);
+    }
+
+    private void appendPoint(MouseEvent event) {
+        double x = event.getX() / resolution, y = event.getY() / resolution;
+        double[] last = currentPoints.get(currentPoints.size() - 1);
+        if (last[0] == x && last[1] == y) return;
+        currentPoints.add(new double[]{x, y});
+        if (drawMode == DrawMode.ERASER) {
+            erase(activeGc(), currentPoints.subList(currentPoints.size() - 2, currentPoints.size()),
+                    strokeWidth, annotationMode);
+        } else {
+            Path2D.Double part = new Path2D.Double();
+            previewInk.append(part, x, y);
+            paintPath(progressGc, part, currentColor, strokeWidth);
+        }
     }
 
     // ── Shape overlay mouse handlers ──────────────────────────────────────────
@@ -986,92 +969,83 @@ public class WhiteboardPane extends StackPane {
     }
 
     public void applyStroke(StrokeData stroke) {
+        if (stroke.getPoints().isEmpty()) return;
         clearStrokeProgress(); // swap out the in-progress overlay before committing to canvas
         recordStroke(stroke);
         drawStrokeOnly(stroke);
     }
 
-    private void drawOnGc(GraphicsContext gc, StrokeData stroke) {
-        List<double[]> pts = stroke.getPoints();
-        if (pts.isEmpty()) return;
-        double sw = stroke.getStrokeWidth();   // absolute pixels — no canvas scaling
-        boolean isEraser = "#00000000".equals(stroke.getColorHex());
-        if (isEraser) {
-            for (double[] pt : pts) {
-                gc.clearRect(pt[0] - sw, pt[1] - sw, sw * 2, sw * 2);
-            }
-            return;
-        }
-        gc.setStroke(Color.web(stroke.getColorHex()));
-        gc.setLineWidth(sw);
+    public void applyStrokeProgress(StrokeData delta) {
+        if (ERASER.equals(delta.getColorHex())) return;
+        Path2D.Double path = new Path2D.Double();
+        for (double[] p : delta.getPoints()) previewInk.append(path, p[0], p[1]);
+        paintPath(progressGc, path, Color.web(delta.getColorHex()), delta.getStrokeWidth());
+    }
+
+    public void clearStrokeProgress() {
+        previewInk = new InkPath();
+        progressGc.clearRect(0, 0, getCanvasW(), getCanvasH());
+    }
+
+    private static void drawDot(GraphicsContext gc, double[] p, Color color, double width) {
+        gc.setFill(color);
+        gc.fillOval(p[0] - width / 2, p[1] - width / 2, width, width);
+    }
+
+    private static void paintPath(GraphicsContext gc, Path2D.Double path, Color color, double width) {
+        gc.setStroke(color);
+        gc.setLineWidth(width);
         gc.setLineCap(StrokeLineCap.ROUND);
         gc.setLineJoin(StrokeLineJoin.ROUND);
         gc.beginPath();
-        gc.moveTo(pts.get(0)[0], pts.get(0)[1]);
-        for (int i = 1; i < pts.size(); i++) {
-            gc.lineTo(pts.get(i)[0], pts.get(i)[1]);
+        double[] p = new double[6];
+        for (PathIterator it = path.getPathIterator(null); !it.isDone(); it.next()) {
+            switch (it.currentSegment(p)) {
+                case PathIterator.SEG_MOVETO -> gc.moveTo(p[0], p[1]);
+                case PathIterator.SEG_LINETO -> gc.lineTo(p[0], p[1]);
+                case PathIterator.SEG_QUADTO -> gc.quadraticCurveTo(p[0], p[1], p[2], p[3]);
+                default -> throw new IllegalArgumentException("Unexpected ink segment");
+            }
         }
         gc.stroke();
     }
 
-    /**
-     * Renders an in-progress stroke delta from the teacher onto the temporary overlay canvas.
-     * Draws ONLY the new delta segment — does NOT clear the overlay first. The overlay
-     * accumulates segments until clearStrokeProgress() is called (on final stroke commit).
-     * This makes per-frame render cost O(delta points) instead of O(all points), eliminating
-     * the quadratic redraw growth that caused student-side lag during long strokes.
-     * Called only on the student side.
-     */
-    public void applyStrokeProgress(StrokeData delta) {
-        drawOnGc(progressGc, delta);
-    }
-
-    /**
-     * Clears the in-progress stroke overlay. Called before committing the final stroke,
-     * and also on CLEAR / FULL_STATE to prevent ghost strokes.
-     */
-    public void clearStrokeProgress() {
-        progressGc.clearRect(0, 0, progressOverlayCanvas.getWidth(), progressOverlayCanvas.getHeight());
+    private void erase(GraphicsContext gc, List<double[]> points, double width, boolean annotation) {
+        double[] first = points.get(0);
+        if (!annotation && !isTransparentBackground) {
+            if (points.size() == 1) drawDot(gc, first, canvasBgColor, 2 * width);
+            else {
+                Path2D.Double line = new Path2D.Double();
+                line.moveTo(first[0], first[1]);
+                for (int i = 1; i < points.size(); i++) line.lineTo(points.get(i)[0], points.get(i)[1]);
+                paintPath(gc, line, canvasBgColor, 2 * width);
+            }
+            return;
+        }
+        gc.clearRect(first[0] - width, first[1] - width, 2 * width, 2 * width);
+        for (int i = 1; i < points.size(); i++) {
+            double[] a = points.get(i - 1), b = points.get(i);
+            double dx = b[0] - a[0], dy = b[1] - a[1];
+            int steps = (int) Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)));
+            for (int j = 1; j <= steps; j++) {
+                gc.clearRect(a[0] + dx * j / steps - width, a[1] + dy * j / steps - width,
+                        2 * width, 2 * width);
+            }
+        }
     }
 
     private void drawStrokeOnly(StrokeData stroke) {
         GraphicsContext gc = stroke.isAnnotation() ? annGc : wbGc;
-        boolean isEraser = "#00000000".equals(stroke.getColorHex());
-        List<double[]> pts = stroke.getPoints();
-        if (pts.isEmpty()) return;
-        double sw = stroke.getStrokeWidth();   // absolute pixels — no canvas scaling
-
-        if (isEraser && (stroke.isAnnotation() || isTransparentBackground)) {
-            gc.clearRect(pts.get(0)[0] - sw, pts.get(0)[1] - sw, sw * 2, sw * 2);
-            for (int i = 1; i < pts.size(); i++) {
-                double lastXp = pts.get(i-1)[0];
-                double lastYp = pts.get(i-1)[1];
-                double px = pts.get(i)[0];
-                double py = pts.get(i)[1];
-                double steps = Math.max(Math.abs(px - lastXp), Math.abs(py - lastYp));
-                for(int j=1; j<=steps; j++) {
-                    double stepX = lastXp + (px - lastXp) * (j / steps);
-                    double stepY = lastYp + (py - lastYp) * (j / steps);
-                    gc.clearRect(stepX - sw, stepY - sw, sw * 2, sw * 2);
-                }
-            }
-            return;
-        }
-
-        if (isEraser) {
-            gc.setStroke(canvasBgColor);
-            gc.setLineWidth(sw * 2);
+        List<double[]> points = stroke.getPoints();
+        if (points.isEmpty()) return;
+        double width = stroke.getStrokeWidth();
+        if (ERASER.equals(stroke.getColorHex())) {
+            erase(gc, points, width, stroke.isAnnotation());
+        } else if (points.size() == 1) {
+            drawDot(gc, points.get(0), Color.web(stroke.getColorHex()), width);
         } else {
-            gc.setStroke(Color.web(stroke.getColorHex()));
-            gc.setLineWidth(sw);
+            paintPath(gc, InkPath.curve(points), Color.web(stroke.getColorHex()), width);
         }
-
-        gc.setLineCap(StrokeLineCap.ROUND);
-        gc.setLineJoin(StrokeLineJoin.ROUND);
-        gc.beginPath();
-        gc.moveTo(pts.get(0)[0], pts.get(0)[1]);
-        for (int i = 1; i < pts.size(); i++) gc.lineTo(pts.get(i)[0], pts.get(i)[1]);
-        gc.stroke();
     }
 
     public void clearWhiteboard() { clearLayer(false, true); }
@@ -1169,20 +1143,36 @@ public class WhiteboardPane extends StackPane {
     }
 
     public void setCanvasSize(double w, double h) {
-        whiteboardCanvas.setWidth(w); whiteboardCanvas.setHeight(h);
-        annotationCanvas.setWidth(w); annotationCanvas.setHeight(h);
-        progressOverlayCanvas.setWidth(w);
-        progressOverlayCanvas.setHeight(h);
         shapeOverlayPane.setMinSize(w, h);
         shapeOverlayPane.setPrefSize(w, h);
         shapeOverlayPane.setMaxSize(w, h);
         setMinSize(w, h); setPrefSize(w, h); setMaxSize(w, h);
+        refreshResolution(true);
+    }
+
+    private void refreshResolution(boolean resized) {
+        double w = getCanvasW(), h = getCanvasH();
+        // Allocate in tiers so resizing a window doesn't reallocate on every pixel.
+        double scale = zoomLevel * fitScale;
+        double target = scale <= 1 ? 1 : scale <= 1.5 ? 1.5 : scale <= 2 ? 2 : 3;
+        // Bound texture use on low-memory desktops.
+        target = Math.max(1, Math.min(target, Math.min(3840 / Math.max(w, h), Math.sqrt(8_400_000 / (w * h)))));
+        if (!resized && resolution == target) return;
+        resolution = target;
+        canvasTransform.setX(1 / resolution);
+        canvasTransform.setY(1 / resolution);
+        for (Canvas layer : List.of(whiteboardCanvas, annotationCanvas, progressOverlayCanvas)) {
+            layer.setWidth(Math.ceil(w * resolution));
+            layer.setHeight(Math.ceil(h * resolution));
+            layer.getGraphicsContext2D().setTransform(resolution, 0, 0, resolution, 0, 0);
+        }
+        clearStrokeProgress();
         redrawAll();
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
-    public double getCanvasW()                 { return whiteboardCanvas.getWidth(); }
-    public double getCanvasH()                 { return whiteboardCanvas.getHeight(); }
+    public double getCanvasW()                 { return getPrefWidth(); }
+    public double getCanvasH()                 { return getPrefHeight(); }
     private GraphicsContext activeGc()         { return annotationMode ? annGc : wbGc; }
     private static String toHex(Color c) {
         return String.format("#%02X%02X%02X",
@@ -1232,6 +1222,7 @@ public class WhiteboardPane extends StackPane {
         // coordinates in the parent Group and breaking the centering StackPane layout.
         scaleTransform.setX(level * fitScale);
         scaleTransform.setY(level * fitScale);
+        refreshResolution(false);
     }
 
     void setFitScale(double scale) {
@@ -1247,8 +1238,8 @@ public class WhiteboardPane extends StackPane {
             slideImage = new ImageView();
             slideImage.setMouseTransparent(true);
             slideImage.setSmooth(true);
-            slideImage.fitWidthProperty().bind(whiteboardCanvas.widthProperty());
-            slideImage.fitHeightProperty().bind(whiteboardCanvas.heightProperty());
+            slideImage.fitWidthProperty().bind(prefWidthProperty());
+            slideImage.fitHeightProperty().bind(prefHeightProperty());
             getChildren().add(0, slideImage);
         }
         double unit = 1280.0 / Math.max(image.getWidth(), image.getHeight());

@@ -93,6 +93,14 @@ You can also launch the packaged JAR after building it. Maven bundles JavaFX for
 java -jar target/classroom-collab-1.0-SNAPSHOT.jar
 ```
 
+### Drawing and undo
+
+- The whiteboard opens at **1280x720 (Large)**. Choose **800x500 (Small)** for a smaller drawing area.
+- **Freehand** starts at width **3**. It smooths small hand movements and draws a solid line with round ends. A click places a dot. Zooming in redraws the curve at higher resolution.
+- **Arrow** starts when you drag. A click alone leaves the page and undo history unchanged.
+- **Clear Board** removes whiteboard strokes and shapes. **Clear Annotations** removes only the annotation layer. One **Undo** restores the cleared layer, and **Redo** clears it again.
+- The whiteboard and each PPT slide keep separate histories of up to 100 edits during the session. A new edit after undo replaces the pending redo history. Clearing an empty layer has no effect.
+
 ### Zoom and canvas size
 
 Choose a tab and click **Zoom −** or **Zoom +** at the bottom of the window. Each click changes the view by 10 percentage points, from 50% to 300%. Click the percentage to return to 100%. Each tab remembers your setting for the session, even when the teacher locks tab selection.
@@ -155,6 +163,7 @@ src/main/java/com/classroom/
 │
 └── util/                       Shared utilities
     ├── NetworkUtil.java        ObjectStream helpers and deserialization security filter
+    ├── InkPath.java            Shared curve geometry for live pen strokes and export
     ├── SharedFiles.java        Transfer validation, safe filenames and ZIP creation
     └── PptService.java         .pptx loading, slide rendering, and PPT export
 ```

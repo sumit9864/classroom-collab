@@ -207,11 +207,58 @@ class ClassroomUiIT {
     private static void drag(Node node, double x, double y, double endX, double endY) {
         for (var type : List.of(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_DRAGGED, MouseEvent.MOUSE_RELEASED)) {
             boolean first = type == MouseEvent.MOUSE_PRESSED;
-            var at = node.localToScene(first ? x : endX, first ? y : endY);
+            // Use page units even when the underlying Canvas has more pixels.
+            Node page = node instanceof Canvas ? node.getParent() : node;
+            var at = page.localToScene(first ? x : endX, first ? y : endY);
             node.fireEvent(new MouseEvent(type, at.getX(), at.getY(), at.getX(), at.getY(),
                     MouseButton.PRIMARY, 1, false, false, false, false, type != MouseEvent.MOUSE_RELEASED,
                     false, false, false, false, true, null));
         }
+    }
+
+    private static void press(Stage stage, String label) {
+        stage.getScene().getRoot().lookupAll(".button").stream().filter(Button.class::isInstance)
+                .map(Button.class::cast).filter(b -> label.equals(b.getText())).findFirst().orElseThrow().fire();
+    }
+
+    @Test void zoomedInputKeepsLogicalCoordinatesAndPenWidthThroughUndo() throws Exception {
+        fx(() -> {
+            var stage = new Stage();
+            var teacher = new TeacherUI(stage, null);
+            teacher.show();
+            try {
+                render(stage);
+                WhiteboardPane page = field(teacher, "whiteboardPane");
+                var sizes = (ComboBox<?>)stage.getScene().lookup(".combo-box");
+                assertEquals("800x500 (Small)", sizes.getItems().get(0));
+                assertEquals("1280x720 (Large)", sizes.getValue());
+                assertEquals(3, ((Slider)stage.getScene().lookup(".slider")).getValue());
+                page.setCanvasSize(300, 210);
+                page.setZoom(3);
+                render(stage);
+                Canvas layer = (Canvas)page.getChildren().get(1);
+                assertEquals(900, layer.getWidth());
+                drag(layer, 30, 70, 140, 70);
+                drag(layer, 90, 110, 90, 110);
+                var strokes = page.getFullState().strokes;
+                assertEquals(3, strokes.get(0).getStrokeWidth());
+                assertArrayEquals(new double[]{30, 70}, strokes.get(0).getPoints().get(0), 0.001);
+                assertArrayEquals(new double[]{140, 70}, strokes.get(0).getPoints().get(1), 0.001);
+                assertEquals(1, strokes.get(1).getPoints().size());
+                var image = page.snapshot(null, null);
+                assertEquals(900, image.getWidth());
+                assertEquals(0, image.getPixelReader().getColor(270, 330).getRed(), 0.01);
+                assertEquals(0, image.getPixelReader().getColor(240, 210).getRed(), 0.01);
+                press(stage, "Clear Board");
+                assertTrue(page.getFullState().strokes.isEmpty());
+                page.setZoom(1);
+                press(stage, "Undo");
+                assertEquals(strokes, page.getFullState().strokes);
+                assertEquals(0, page.snapshot(null, null).getPixelReader().getColor(80, 70).getRed(), 0.01);
+                press(stage, "Redo");
+                assertTrue(page.getFullState().strokes.isEmpty());
+            } finally { stage.close(); }
+        });
     }
 
     private static void testSharedSlide(TeacherUI teacher, StudentUI student, Stage[] windows) throws Exception {
@@ -265,6 +312,28 @@ class ClassroomUiIT {
                 assertEquals(1, ink.getColor(180, 80).getRed());
             }
         });
+        // Use the actual buttons and check the peer after each operation.
+        fx(() -> {
+            boards[0].setDrawMode(WhiteboardPane.DrawMode.FREEHAND);
+            boards[0].setAnnotationMode(true);
+            drag(boards[0].getChildren().get(2), 55, 250, 355, 250);
+        });
+        await(() -> boards[1].getFullState().strokes.size() == 3);
+        String[] commands = {"Clear Board", "Clear Annotations", "Undo", "Undo", "Redo", "Redo"};
+        int[] expectedInk = {1, 0, 1, 3, 1, 0};
+        for (int i = 0; i < commands.length; i++) {
+            int step = i;
+            fx(() -> press(windows[0], commands[step]));
+            await(() -> boards[1].getFullState().strokes.size() == expectedInk[step]);
+            fx(() -> {
+                var state = boards[1].getFullState();
+                assertEquals(expectedInk[step], boards[0].getFullState().strokes.size());
+                assertEquals(step == 3 ? 1 : 0, state.shapes.size());
+                if (state.strokes.size() == 1) assertTrue(state.strokes.get(0).isAnnotation());
+                assertEquals(0.9, boards[1].getZoom());
+                assertEquals(1.2, boards[0].getZoom());
+            });
+        }
     }
 
     @Test void localSessionLateJoinLockCodeFileAndDisconnect() throws Exception {
@@ -365,7 +434,10 @@ class ClassroomUiIT {
             var arrow = new ShapeData(ShapeData.ShapeType.ARROW, 960, 720, -640, -480, "#0044FF", 4, null, 0, false);
             var ink = new StrokeData(List.of(new double[]{60, 90}, new double[]{300, 90}), "#FF0000", 5, false);
             var erase = new StrokeData(List.of(new double[]{180, 80}, new double[]{180, 100}), "#00000000", 8, false);
-            fx(() -> service.exportAllSlidesWithMarkings(Map.of(0, List.of(ink, erase)), Map.of(0, List.of(arrow)),
+            var dot = new StrokeData(List.of(new double[]{35, 45}), "#FF0000", 3, true);
+            var curved = new StrokeData(List.of(new double[]{5, 5}, new double[]{35, 18},
+                    new double[]{40, 55}, new double[]{80, 30}), "#1144EE", 3, false);
+            fx(() -> service.exportAllSlidesWithMarkings(Map.of(0, List.of(ink, erase), 1, List.of(dot, curved)), Map.of(0, List.of(arrow)),
                     1280, 960, output.toFile(), () -> exported.complete(null),
                     reason -> exported.completeExceptionally(new IOException(reason))));
             exported.get(12, TimeUnit.SECONDS);
@@ -377,7 +449,14 @@ class ClassroomUiIT {
                 assertTrue(line.getFlipVertical());
                 assertEquals(180, line.getAnchor().getX(), 0.01);
                 assertEquals(360, line.getAnchor().getWidth(), 0.01);
-                assertTrue(deck.getSlides().get(1).getShapes().isEmpty());
+                var inkShapes = deck.getSlides().get(1).getShapes();
+                assertEquals(2, inkShapes.size());
+                var curve = (org.apache.poi.xslf.usermodel.XSLFFreeformShape)inkShapes.get(0);
+                var it = curve.getPath().getPathIterator(null);
+                int segments = 0;
+                while (!it.isDone()) { segments++; it.next(); }
+                assertTrue(segments > curved.getPoints().size());
+                assertEquals(3 * 720.0 / 1280, inkShapes.get(1).getAnchor().getWidth(), 0.01);
             }
             try (var input = Files.newInputStream(original); var deck = new XMLSlideShow(input)) {
                 assertTrue(deck.getSlides().get(0).getShapes().isEmpty());

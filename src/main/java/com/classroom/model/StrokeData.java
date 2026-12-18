@@ -6,8 +6,7 @@ import java.util.List;
 public class StrokeData implements Serializable {
     private static final long serialVersionUID = 2L;
 
-    // Normalized points: each double[] = { x/canvasWidth, y/canvasHeight } — range [0.0, 1.0]
-    // Normalizing ensures correct rendering even if teacher and student window sizes differ
+    // Raw samples in logical canvas coordinates, independent of local zoom.
     private final List<double[]> points;
 
     private final String colorHex;    // hex color string, e.g. "#000000"

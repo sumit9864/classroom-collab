@@ -379,11 +379,11 @@ public class PptService {
             boolean eraser = "#00000000".equals(stroke.getColorHex());
             double width = stroke.getStrokeWidth() * xFactor;
             Path2D.Double path = new Path2D.Double();
-            path.moveTo(points.get(0)[0] * xFactor, points.get(0)[1] * yFactor);
-            for (int j = 1; j < points.size(); j++) {
-                path.lineTo(points.get(j)[0] * xFactor, points.get(j)[1] * yFactor);
-            }
             if (eraser) {
+                path.moveTo(points.get(0)[0] * xFactor, points.get(0)[1] * yFactor);
+                for (int j = 1; j < points.size(); j++) {
+                    path.lineTo(points.get(j)[0] * xFactor, points.get(j)[1] * yFactor);
+                }
                 if (points.size() == 1) {
                     erased.add(new Area(new Rectangle2D.Double(points.get(0)[0] * xFactor - width,
                             points.get(0)[1] * yFactor - width, 2 * width, 2 * width)));
@@ -393,21 +393,23 @@ public class PptService {
                 }
                 continue;
             }
-            if (points.size() < 2) continue;
             Color color = parseHex(stroke.getColorHex());
+            if (points.size() == 1) {
+                double cx = points.get(0)[0] * xFactor, cy = points.get(0)[1] * yFactor;
+                Area dot = new Area(new java.awt.geom.Ellipse2D.Double(cx - width / 2, cy - width / 2, width, width));
+                dot.subtract(erased);
+                if (!dot.isEmpty()) drawing.addFirst(() -> addOutline(slide, dot, color));
+                continue;
+            }
+            // Build the desktop curve in logical coordinates before flattening for POI.
+            path.append(InkPath.curve(points).getPathIterator(
+                    AffineTransform.getScaleInstance(xFactor, yFactor), 0.05), false);
             BasicStroke pen = new BasicStroke((float) width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
             if (!erased.isEmpty() && erased.intersects(pen.createStrokedShape(path).getBounds2D())) {
                 Area visible = new Area(pen.createStrokedShape(path));
                 visible.subtract(erased);
                 if (visible.isEmpty()) continue;
-                Path2D.Double outline = new Path2D.Double();
-                outline.append(visible.getPathIterator(null, 0.1), false);
-                drawing.addFirst(() -> {
-                    XSLFFreeformShape shape = slide.createFreeform();
-                    shape.setPath(outline);
-                    shape.setLineColor(null);
-                    shape.setFillColor(color);
-                });
+                drawing.addFirst(() -> addOutline(slide, visible, color));
             } else {
                 drawing.addFirst(() -> {
                     XSLFFreeformShape shape = slide.createFreeform();
@@ -419,6 +421,15 @@ public class PptService {
             }
         }
         drawing.forEach(Runnable::run);
+    }
+
+    private static void addOutline(XSLFSlide slide, Area area, Color color) {
+        Path2D.Double outline = new Path2D.Double();
+        outline.append(area.getPathIterator(null, 0.05), false);
+        XSLFFreeformShape shape = slide.createFreeform();
+        shape.setPath(outline);
+        shape.setLineColor(null);
+        shape.setFillColor(color);
     }
 
     private java.awt.Color parseHex(String hex) {
