@@ -24,5 +24,6 @@ public class StrokeData implements Serializable {
     public List<double[]> getPoints()    { return points; }
     public String getColorHex()          { return colorHex; }
     public double getStrokeWidth()       { return strokeWidth; }
+    public boolean isEraser() { return "#00000000".equals(colorHex); }
     public boolean isAnnotation()        { return annotation; }
 }

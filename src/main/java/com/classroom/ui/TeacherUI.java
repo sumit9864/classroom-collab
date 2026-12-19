@@ -116,6 +116,15 @@ public class TeacherUI {
     private boolean fileTabHasItems = false;
 
     // ── Helpers ────────────────────────────────────────────────────────────
+    private void shareProgress(StrokeData stroke, String sender) {
+        if (server == null) return;
+        Message msg = new Message(MessageType.STROKE_PROGRESS, stroke, sender);
+        // An eraser delta affects the actual backing layer. Keep every segment in
+        // order with drawing commits, slide changes and undo snapshots.
+        if (stroke.isEraser()) server.broadcast(msg);
+        else server.broadcastLatest("STROKE_PROGRESS_" + sender, msg);
+    }
+
     private WhiteboardPane getActivePane() {
         Tab sel = tabPane.getSelectionModel().getSelectedItem();
         if (pptTab  != null && sel == pptTab)  return pptWhiteboardPane;
@@ -241,10 +250,7 @@ public class TeacherUI {
                 shape -> { if (server != null) server.broadcast(new Message(MessageType.SHAPE_UPDATE, shape, "Teacher")); },
                 id    -> { if (server != null) server.broadcast(new Message(MessageType.SHAPE_REMOVE, id, "Teacher")); }
         );
-        whiteboardPane.setStrokeProgressCallback(stroke -> {
-            if (server != null) server.broadcastLatest("STROKE_PROGRESS_Teacher",
-                    new Message(MessageType.STROKE_PROGRESS, stroke, "Teacher"));
-        });
+        whiteboardPane.setStrokeProgressCallback(stroke -> shareProgress(stroke, "Teacher"));
 
         pptWhiteboardPane = new WhiteboardPane(true, stroke -> {
             if (server != null) {
@@ -259,10 +265,7 @@ public class TeacherUI {
                 id    -> { if (server != null) server.broadcast(new Message(MessageType.SHAPE_REMOVE, id, "Teacher_PPT")); }
         );
         pptWhiteboardPane.setTransparentBackground(true);
-        pptWhiteboardPane.setStrokeProgressCallback(stroke -> {
-            if (server != null) server.broadcastLatest("STROKE_PROGRESS_Teacher_PPT",
-                    new Message(MessageType.STROKE_PROGRESS, stroke, "Teacher_PPT"));
-        });
+        pptWhiteboardPane.setStrokeProgressCallback(stroke -> shareProgress(stroke, "Teacher_PPT"));
 
         if (server != null) {
             server.setStateSupplier(() -> new Message(MessageType.FULL_STATE, whiteboardPane.getFullState(), "Teacher"));

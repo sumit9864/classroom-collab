@@ -121,6 +121,11 @@ public class WhiteboardPane extends StackPane {
 
     // ── Freehand Stroke State ──────────────────────────────────────────────────
     private final List<double[]>         currentPoints = new ArrayList<>();
+    // Only the final stroke enters history. Keep transient erasures through a
+    // student theme or resolution change until the teacher releases the pointer.
+    private final List<StrokeData> eraserPreview = new ArrayList<>();
+    private final javafx.animation.PauseTransition trailingErase =
+            new javafx.animation.PauseTransition(javafx.util.Duration.millis(16));
     private InkPath previewInk = new InkPath();
     private double resolution = 1;
     private final Scale canvasTransform = new Scale(1, 1, 0, 0);
@@ -241,7 +246,16 @@ public class WhiteboardPane extends StackPane {
     }
 
     // ── FREEHAND canvas mouse handlers ────────────────────────────────────────
+    private void sendProgress() {
+        if (onStrokeProgress == null || currentPoints.size() <= lastProgressPointIndex) return;
+        int from = Math.max(0, lastProgressPointIndex - 1);
+        onStrokeProgress.accept(strokeFrom(from));
+        lastStrokeProgressNs = System.nanoTime();
+        lastProgressPointIndex = currentPoints.size();
+    }
+
     private void setupCanvasHandlers() {
+        trailingErase.setOnFinished(e -> sendProgress());
         annotationCanvas.setOnMousePressed(e -> {
             if ((drawMode != DrawMode.FREEHAND && drawMode != DrawMode.ERASER)
                     || !e.isPrimaryButtonDown()) return;
@@ -254,6 +268,7 @@ public class WhiteboardPane extends StackPane {
             currentPoints.add(new double[]{x, y});
             if (drawMode == DrawMode.ERASER) {
                 erase(activeGc(), currentPoints, strokeWidth, annotationMode);
+                sendProgress();
             } else {
                 drawDot(progressGc, currentPoints.get(0), currentColor, strokeWidth);
                 previewInk.append(new Path2D.Double(), x, y);
@@ -263,20 +278,20 @@ public class WhiteboardPane extends StackPane {
             if (currentPoints.isEmpty() || !e.isPrimaryButtonDown()) return;
             e.consume();
             appendPoint(e);
-            long now = System.nanoTime();
-            if (onStrokeProgress != null && now - lastStrokeProgressNs >= STROKE_PROGRESS_INTERVAL_NS) {
-                int from = Math.max(0, lastProgressPointIndex - 1);
-                if (currentPoints.size() - from >= 2) {
-                    onStrokeProgress.accept(strokeFrom(from));
-                    lastStrokeProgressNs = now;
-                    lastProgressPointIndex = currentPoints.size();
-                }
+            if (onStrokeProgress == null) return;
+            if (lastProgressPointIndex <= 1 || System.nanoTime() - lastStrokeProgressNs >= STROKE_PROGRESS_INTERVAL_NS) {
+                trailingErase.stop();
+                sendProgress();
+            } else if (drawMode == DrawMode.ERASER && trailingErase.getStatus() != javafx.animation.Animation.Status.RUNNING) {
+                // Deliver the last short movement even if the trackpad pauses.
+                trailingErase.playFromStart();
             }
         });
         annotationCanvas.setOnMouseReleased(e -> {
             if (currentPoints.isEmpty()) return;
             e.consume();
             appendPoint(e);
+            trailingErase.stop();
             StrokeData stroke = strokeFrom(0);
             currentPoints.clear();
             clearStrokeProgress();
@@ -970,19 +985,41 @@ public class WhiteboardPane extends StackPane {
 
     public void applyStroke(StrokeData stroke) {
         if (stroke.getPoints().isEmpty()) return;
-        clearStrokeProgress(); // swap out the in-progress overlay before committing to canvas
+        // A student may have joined partway through the gesture. Replay the
+        // authoritative eraser once, including any segments they missed.
+        if (!eraserPreview.isEmpty()) {
+            eraserPreview.clear();
+            clearStrokeProgress();
+            recordStroke(stroke);
+            redrawAll();
+            return;
+        }
+        clearStrokeProgress();
         recordStroke(stroke);
         drawStrokeOnly(stroke);
     }
 
     public void applyStrokeProgress(StrokeData delta) {
-        if (ERASER.equals(delta.getColorHex())) return;
+        if (delta.getPoints().isEmpty()) return;
+        if (delta.isEraser()) {
+            eraserPreview.add(delta);
+            drawStrokeOnly(delta);
+            return;
+        }
         Path2D.Double path = new Path2D.Double();
         for (double[] p : delta.getPoints()) previewInk.append(path, p[0], p[1]);
         paintPath(progressGc, path, Color.web(delta.getColorHex()), delta.getStrokeWidth());
     }
 
     public void clearStrokeProgress() {
+        if (!eraserPreview.isEmpty()) {
+            eraserPreview.clear();
+            redrawAll();
+        }
+        clearPenPreview();
+    }
+
+    private void clearPenPreview() {
         previewInk = new InkPath();
         progressGc.clearRect(0, 0, getCanvasW(), getCanvasH());
     }
@@ -1140,6 +1177,10 @@ public class WhiteboardPane extends StackPane {
         annGc.clearRect(0, 0, getCanvasW(), getCanvasH());
         annGc.beginPath();
         for (StrokeData stroke : liveStrokes) drawStrokeOnly(stroke);
+        for (StrokeData preview : eraserPreview) drawStrokeOnly(preview);
+        if (drawMode == DrawMode.ERASER && !currentPoints.isEmpty()) {
+            erase(activeGc(), currentPoints, strokeWidth, annotationMode);
+        }
     }
 
     public void setCanvasSize(double w, double h) {
@@ -1166,7 +1207,7 @@ public class WhiteboardPane extends StackPane {
             layer.setHeight(Math.ceil(h * resolution));
             layer.getGraphicsContext2D().setTransform(resolution, 0, 0, resolution, 0, 0);
         }
-        clearStrokeProgress();
+        clearPenPreview();
         redrawAll();
     }
 
