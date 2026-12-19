@@ -18,7 +18,10 @@ import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.*;
-import java.lang.ref.SoftReference;
+import java.util.LinkedHashMap;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.IIOImage;
+import javax.imageio.stream.MemoryCacheImageOutputStream;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -29,124 +32,112 @@ public class PptService {
 
     private static final int TARGET_WIDTH = 1920; // render width in pixels (Full HD)
 
-    /**
-     * Maximum number of slides this service will render in a single session.
-     * At 1920px wide, a heavy slide renders to ~2 MB of PNG bytes; 200 slides = ~400 MB worst case.
-     * The SoftReference window (Fix D) lowers actual resident memory, but this hard cap
-     * prevents OutOfMemoryError for pathological decks.
-     */
     public static final int MAX_RENDERABLE_SLIDES = 200;
 
-    /**
-     * Number of slides to keep as strong references around the current index.
-     * Window is [currentIndex - WINDOW_HALF, currentIndex + WINDOW_HALF].
-     * Slides outside this window are held only via SoftReference and may be
-     * reclaimed by the GC under memory pressure.
-     */
-    private static final int WINDOW_HALF = 1;
+    // Only the single rendering worker touches POI or the LRU cache.
+    private final ExecutorService renderExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "ppt-render");
+        t.setDaemon(true);
+        return t;
+    });
+    private Deck deck;
+    private volatile boolean closed;
+    private volatile SlideData current;
+    private File loadedFile;
 
-    /**
-     * SoftReference array — one entry per slide. Slides inside the strong-reference
-     * window also have a SoftReference (for uniform lookup), but the GC won't collect
-     * them because they are also reachable from {@link #strongWindow}.
-     *
-     * On GC eviction, re-navigating to that slide triggers a background re-render
-     * on the render executor — a 100–500ms delay acceptable under memory pressure.
-     */
-    @SuppressWarnings("unchecked")
-    private SoftReference<byte[]>[] slideRefs;
+    private final class Deck implements Closeable {
+        final XMLSlideShow show;
+        final double scale;
+        final int height;
+        final int count;
+        final Map<Integer, byte[]> cache = new LinkedHashMap<>(8, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<Integer, byte[]> eldest) {
+                return size() > 5;
+            }
+        };
 
-    /**
-     * Strong-reference window: holds byte[] references for slides near the current index.
-     * These prevent the GC from collecting the most-needed slides even under memory pressure.
-     * Updated on every slide navigation.
-     */
-    private byte[][] strongWindow;
+        Deck(XMLSlideShow show) throws IOException {
+            this.show = show;
+            count = show.getSlides().size();
+            if (count == 0) throw new IOException("The selected file contains no slides.");
+            if (count > MAX_RENDERABLE_SLIDES) {
+                throw new IOException("This presentation has " + count + " slides. Please split it into decks of up to "
+                        + MAX_RENDERABLE_SLIDES + " slides.");
+            }
+            Dimension page = show.getPageSize();
+            if (page.width <= 0 || page.height <= 0) throw new IOException("Invalid slide size.");
+            scale = TARGET_WIDTH / (double)page.width;
+            height = (int)Math.round(page.height * scale);
+            if (height < 1 || height > 8192) throw new IOException("Unsupported slide proportions.");
+        }
 
-    private int currentIndex  = 0;
-    private int totalSlides   = 0;
-    private boolean loaded    = false;
-    private File loadedFile   = null;  // reference to the currently loaded .pptx file
+        SlideData page(int index) throws IOException {
+            byte[] png = cache.get(index);
+            if (png == null) {
+                png = renderSlide(show.getSlides().get(index), scale, height);
+                cache.put(index, png);
+            }
+            return new SlideData(png, index, count);
+        }
 
-    // Rendering metadata — stored for on-demand re-render of evicted slides
-    private double renderScale;
-    private int renderHeight;
+        @Override public void close() throws IOException {
+            cache.clear();
+            show.close();
+        }
+    }
 
-    // Single-threaded executor — all POI rendering runs here, never on FX thread
-    private final ExecutorService renderExecutor =
-            Executors.newSingleThreadExecutor(r -> {
-                Thread t = new Thread(r, "ppt-render");
-                t.setDaemon(true);
-                return t;
-            });
+    private static void release(Closeable resource) {
+        if (resource == null) return;
+        try { resource.close(); }
+        catch (IOException ex) { System.err.println("Could not close slides: " + ex.getMessage()); }
+    }
 
-    /**
-     * Loads and renders all slides of the given .pptx file on the background render thread.
-     * Calls onSuccess (on FX thread) when all slides are ready, or onError with a message on failure.
-     */
-    @SuppressWarnings("unchecked")
+    /** Render just the first page. A failed replacement keeps the existing deck usable. */
     public void loadAsync(File file, Runnable onSuccess, Consumer<String> onError) {
-        renderExecutor.submit(() -> {
-            try (InputStream input = Files.newInputStream(file.toPath());
-                 XMLSlideShow pptx = new XMLSlideShow(input)) {
-
-                List<XSLFSlide> slides = pptx.getSlides();
-                if (slides.isEmpty()) {
-                    javafx.application.Platform.runLater(() ->
-                        onError.accept("The selected file contains no slides."));
-                    return;
+        renderExecutor.execute(() -> {
+            if (closed) return;
+            XMLSlideShow candidate = null;
+            try {
+                try (InputStream input = Files.newInputStream(file.toPath())) {
+                    candidate = new XMLSlideShow(input);
                 }
-
-                // Guard: reject decks that exceed the renderable limit before touching heap
-                if (slides.size() > MAX_RENDERABLE_SLIDES) {
-                    final int count = slides.size();
-                    javafx.application.Platform.runLater(() -> onError.accept(
-                        "This presentation has " + count + " slides. Maximum supported is "
-                        + MAX_RENDERABLE_SLIDES + ". Please split the deck into smaller parts."));
-                    return;
-                }
-
-                Dimension pgSize = pptx.getPageSize();
-                if (pgSize.width <= 0 || pgSize.height <= 0) throw new IOException("Invalid slide size");
-                double scale = TARGET_WIDTH / (double) pgSize.width;
-                int imgH = (int) Math.round(pgSize.height * scale);
-                if (imgH < 1 || imgH > 8192) throw new IOException("Unsupported slide proportions");
-
-                SoftReference<byte[]>[] refs = new SoftReference[slides.size()];
-
-                // Keep the first slide alive even if later rendering triggers GC.
-                byte[] first = renderSlide(slides.get(0), scale, imgH);
-                refs[0] = new SoftReference<>(first);
-                for (int i = 1; i < slides.size(); i++) {
-                    if (Thread.currentThread().isInterrupted()) return;
-                    refs[i] = new SoftReference<>(renderSlide(slides.get(i), scale, imgH));
-                }
-
-                // Publish the whole deck in one FX turn. A failed replacement leaves
-                // the existing presentation, its annotations and export source intact.
+                Deck next = new Deck(candidate);
+                SlideData first = next.page(0);
+                if (closed) return;
+                Deck old = deck;
+                deck = next;
+                candidate = null;
                 Platform.runLater(() -> {
-                    slideRefs = refs;
-                    totalSlides = refs.length;
-                    currentIndex = 0;
-                    renderScale = scale;
-                    renderHeight = imgH;
-                    loaded = true;
+                    if (closed) return;
                     loadedFile = file;
-                    updateStrongWindow();
-                    strongWindow[WINDOW_HALF] = first;
+                    current = first;
                     onSuccess.run();
+                    prefetch(next, first, 1);
                 });
-            } catch (Exception e) {
-                String msg = "Failed to load PPTX: " + e.getMessage();
-                javafx.application.Platform.runLater(() -> onError.accept(msg));
+                release(old);
+            } catch (Exception ex) {
+                Platform.runLater(() -> {
+                    if (!closed) onError.accept("Failed to load PPTX: " + ex.getMessage());
+                });
+            } finally {
+                release(candidate);
             }
         });
     }
 
-    /**
-     * Renders a single slide to PNG bytes. Used during initial load and for
-     * on-demand re-rendering of GC-evicted slides.
-     */
+    /** Queue only one page ahead. Skip obsolete work if a different page was requested. */
+    private void prefetch(Deck source, SlideData displayed, int step) {
+        int index = displayed.getSlideIndex() + step;
+        if (closed || index < 0 || index >= source.count) return;
+        renderExecutor.execute(() -> {
+            if (closed || source != deck || displayed != current) return;
+            try { source.page(index); }
+            catch (Exception ignored) {
+                // Explicit navigation retries this slide and reports any failure then.
+            }
+        });
+    }
+
     private byte[] renderSlide(XSLFSlide slide, double scale, int imgH) throws IOException {
         BufferedImage img = new BufferedImage(
                 TARGET_WIDTH, imgH, BufferedImage.TYPE_INT_RGB);
@@ -176,77 +167,58 @@ public class PptService {
             g.dispose();
         }
 
-        // Encode to PNG bytes
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        ImageIO.write(img, "PNG", baos);
-        return baos.toByteArray();
-    }
-
-    /**
-     * Updates the strong-reference window around {@link #currentIndex}.
-     * Slides at indices [currentIndex - WINDOW_HALF, currentIndex + WINDOW_HALF]
-     * are pinned in the {@link #strongWindow} array so the GC cannot collect them.
-     * All other slides are reachable only via SoftReference and may be evicted
-     * under memory pressure.
-     */
-    private void updateStrongWindow() {
-        int windowSize = WINDOW_HALF * 2 + 1;
-        strongWindow = new byte[windowSize][];
-        for (int offset = -WINDOW_HALF; offset <= WINDOW_HALF; offset++) {
-            int idx = currentIndex + offset;
-            if (idx >= 0 && idx < totalSlides) {
-                SoftReference<byte[]> ref = slideRefs[idx];
-                byte[] bytes = (ref != null) ? ref.get() : null;
-                if (bytes != null) {
-                    strongWindow[offset + WINDOW_HALF] = bytes;
-                }
-            }
+        // Low compression effort keeps the slide lossless and avoids a disk cache.
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        var writer = ImageIO.getImageWritersByFormatName("png").next();
+        try (var out = new MemoryCacheImageOutputStream(bytes)) {
+            writer.setOutput(out);
+            var options = writer.getDefaultWriteParam();
+            options.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+            options.setCompressionQuality(0.85f);
+            writer.write(null, new IIOImage(img, null, null), options);
+        } finally {
+            writer.dispose();
+            img.flush();
         }
+        return bytes.toByteArray();
     }
 
-    public SlideData getCurrentSlideData() {
-        if (!loaded) return null;
-        return new SlideData(strongWindow[WINDOW_HALF], currentIndex, totalSlides);
-    }
+    public SlideData getCurrentSlideData() { return current; }
 
-    private SlideData select(int index, byte[] png) {
-        currentIndex = index;
-        slideRefs[index] = new SoftReference<>(png);
-        updateStrongWindow();
-        strongWindow[WINDOW_HALF] = png;
-        return getCurrentSlideData();
-    }
-
-    /** A cache miss never blocks JavaFX or advances the index on a failed read. */
     public void navigate(int delta, Consumer<SlideData> ready, Consumer<String> error) {
-        int index = currentIndex + delta;
-        if (!loaded || index < 0 || index >= totalSlides) return;
-        byte[] cached = slideRefs[index].get();
-        if (cached != null) {
-            ready.accept(select(index, cached));
-            return;
-        }
-        File source = loadedFile;
-        double scale = renderScale;
-        int height = renderHeight;
-        renderExecutor.submit(() -> {
-            try (InputStream input = Files.newInputStream(source.toPath());
-                 XMLSlideShow deck = new XMLSlideShow(input)) {
-                byte[] png = renderSlide(deck.getSlides().get(index), scale, height);
-                Platform.runLater(() -> ready.accept(select(index, png)));
+        SlideData previous = current;
+        if (closed || previous == null) return;
+        int index = previous.getSlideIndex() + delta;
+        if (index < 0 || index >= previous.getTotalSlides()) return;
+        renderExecutor.execute(() -> {
+            if (closed) return;
+            Deck source = deck;
+            try {
+                SlideData next = source.page(index);
+                Platform.runLater(() -> {
+                    if (closed || current != previous) return;
+                    current = next;
+                    ready.accept(next);
+                    prefetch(source, next, Integer.signum(delta));
+                });
             } catch (Exception ex) {
-                Platform.runLater(() -> error.accept("Cannot restore slide " + (index + 1) + ". " + ex.getMessage()));
+                Platform.runLater(() -> {
+                    if (!closed && current == previous) error.accept("Cannot display slide "
+                            + (index + 1) + ". " + ex.getMessage());
+                });
             }
         });
     }
 
-    public boolean isLoaded()      { return loaded; }
-    public int getCurrentIndex()   { return currentIndex; }
-    public int getTotalSlides()    { return totalSlides; }
+    public boolean isLoaded() { return current != null; }
+    public int getCurrentIndex() { return current == null ? 0 : current.getSlideIndex(); }
+    public int getTotalSlides() { return current == null ? 0 : current.getTotalSlides(); }
 
-    /** Shuts down the render executor. Call when the teacher session ends. */
-    public void shutdown() {
-        renderExecutor.shutdownNow();
+    public synchronized void shutdown() {
+        if (closed) return;
+        closed = true;
+        renderExecutor.execute(() -> { release(deck); deck = null; });
+        renderExecutor.shutdown();
     }
 
     // ── PPT Export ────────────────────────────────────────────────────────────
@@ -358,9 +330,17 @@ public class PptService {
             case TEXT -> {
                 XSLFTextBox tb = slide.createTextBox();
                 tb.setAnchor(anchor);
-                XSLFTextRun run = tb.setText(sd.getText() != null ? sd.getText() : "");
-                run.setFontColor(color);
-                run.setFontSize(sd.getFontSize() * xFactor);
+                tb.setLeftInset(4 * xFactor);
+                tb.setRightInset(4 * xFactor);
+                tb.setTopInset(4 * yFactor);
+                tb.setBottomInset(4 * yFactor);
+                tb.setText(sd.getText() != null ? sd.getText() : "");
+                for (var paragraph : tb.getTextParagraphs()) {
+                    for (var run : paragraph.getTextRuns()) {
+                        run.setFontColor(color);
+                        run.setFontSize(sd.getFontSize() * xFactor);
+                    }
+                }
             }
         }
     }

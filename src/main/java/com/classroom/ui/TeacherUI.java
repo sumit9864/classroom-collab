@@ -424,6 +424,11 @@ public class TeacherUI {
         Label pptFileLabel = new Label("No file loaded");
         pptFileLabel.getStyleClass().add("lbl-subtitle");
         HBox.setHgrow(pptFileLabel, Priority.ALWAYS);
+        pptFileLabel.setMinWidth(0);
+        pptFileLabel.setMaxWidth(Double.MAX_VALUE);
+        Tooltip pptTip = new Tooltip();
+        pptTip.textProperty().bind(pptFileLabel.textProperty());
+        pptFileLabel.setTooltip(pptTip);
 
         prevSlideBtn = new Button("\u2190 Prev"); prevSlideBtn.setDisable(true);
         slideCountLabel = new Label("\u2014 / \u2014");
@@ -576,13 +581,14 @@ public class TeacherUI {
         }
 
         java.util.function.IntConsumer navigate = delta -> {
-            if (!pptService.isLoaded() || loadPptBtn.isDisabled()) return;
+            if (delta == 0 || !pptService.isLoaded() || loadPptBtn.isDisabled()) return;
             int before = pptService.getCurrentIndex();
             if (before + delta < 0 || before + delta >= pptService.getTotalSlides()) return;
             loadPptBtn.setDisable(true);
             exportPptBtn.setDisable(true);
             prevSlideBtn.setDisable(true);
             nextSlideBtn.setDisable(true);
+            slideCountLabel.setText("Loading " + (before + delta + 1) + "…");
             pptService.navigate(delta, sd -> {
                 saveSlideMarkings(before);
                 displayAndBroadcastSlide(sd);
@@ -609,7 +615,7 @@ public class TeacherUI {
             prevSlideBtn.setDisable(true);
             nextSlideBtn.setDisable(true);
             exportPptBtn.setDisable(true);
-            pptFileLabel.setText("Loading " + file.getName() + "...");
+            pptFileLabel.setText("Opening first slide…");
             pptFileLabel.getStyleClass().setAll("label", "text-muted");
             pptService.loadAsync(file,
                     () -> {
@@ -720,8 +726,10 @@ public class TeacherUI {
             if (tabPane.getSelectionModel().getSelectedItem() != pptTab) return;
             if (pptService == null || !pptService.isLoaded()) return;
             switch (e.getCode()) {
-                case RIGHT, DOWN -> { navigate.accept(1); e.consume(); }
-                case LEFT, UP -> { navigate.accept(-1); e.consume(); }
+                case HOME -> { navigate.accept(-pptService.getCurrentIndex()); e.consume(); }
+                case END -> { navigate.accept(pptService.getTotalSlides() - 1 - pptService.getCurrentIndex()); e.consume(); }
+                case RIGHT, DOWN, PAGE_DOWN -> { navigate.accept(1); e.consume(); }
+                case LEFT, UP, PAGE_UP -> { navigate.accept(-1); e.consume(); }
                 default -> { }
             }
         });
