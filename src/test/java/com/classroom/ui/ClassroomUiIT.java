@@ -261,6 +261,130 @@ class ClassroomUiIT {
         });
     }
 
+    private static void pointer(Node layer, javafx.event.EventType<MouseEvent> type,
+                                double x, double y, int clicks, boolean alt) {
+        Node page = layer instanceof Canvas ? layer.getParent() : layer;
+        var pt = page.localToScene(x, y);
+        boolean down = type == MouseEvent.MOUSE_PRESSED || type == MouseEvent.MOUSE_DRAGGED;
+        layer.fireEvent(new MouseEvent(type, pt.getX(), pt.getY(), pt.getX(), pt.getY(),
+                MouseButton.PRIMARY, clicks, false, false, alt, false, down, false, false,
+                false, false, true, null));
+    }
+
+    private static void key(Node input, javafx.scene.input.KeyCode code, boolean shortcut) {
+        input.fireEvent(new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED, "", "",
+                code, false, shortcut, false, false));
+    }
+
+    private static double alpha(WhiteboardPane pane, int index, int x, int y) {
+        var params = new javafx.scene.SnapshotParameters();
+        params.setFill(javafx.scene.paint.Color.TRANSPARENT);
+        var image = pane.getChildren().get(index).snapshot(params, null);
+        return image.getPixelReader().getColor(x, y).getOpacity();
+    }
+
+    @Test void nestedSelectionMovesOnlyInnerObjectAndCanCycleToParent() throws Exception {
+        fx(() -> {
+            var pane = new WhiteboardPane(true, null);
+            pane.setZoom(1.5);
+            pane.setDrawMode(WhiteboardPane.DrawMode.SELECT);
+            var inner = new ShapeData(ShapeData.ShapeType.ELLIPSE, 80, 70, 80, 60, "#0066ff", 3, null, 0, false);
+            var outer = new ShapeData(ShapeData.ShapeType.RECT, 10, 10, 300, 250, "#000000", 3, null, 0, false);
+            pane.addShape(inner);
+            pane.addShape(outer);
+            var layer = (Pane)pane.getChildren().get(2);
+            var top = layer.getChildren().get(1);
+            drag(top, 120, 100, 135, 110);
+            assertEquals(95, inner.getX(), 0.01);
+            assertEquals(80, inner.getY(), 0.01);
+            assertEquals(10, outer.getX());
+            pointer(top, MouseEvent.MOUSE_PRESSED, 135, 110, 1, true);
+            pointer(top, MouseEvent.MOUSE_RELEASED, 135, 110, 1, true);
+            pane.deleteSelectedShape();
+            assertEquals(Set.of(inner.getId()), pane.getShapeDataMap().keySet());
+            assertEquals(2, pane.undo().shapes.size());
+            assertEquals(80, pane.undo().shapes.get(0).getX());
+        });
+    }
+
+    @Test void inlineTypingIsOneEditAndEscapeRestoresOriginal() throws Exception {
+        fx(() -> {
+            Stage stage = new Stage();
+            var page = new WhiteboardPane(true, null);
+            var peer = new WhiteboardPane(false, null);
+            page.setShapeCallbacks(peer::addShape, peer::updateShape, peer::removeShape);
+            stage.setScene(new javafx.scene.Scene(new javafx.scene.Group(page), 900, 600));
+            stage.show();
+            try {
+                page.setDrawMode(WhiteboardPane.DrawMode.SHAPE_TEXT);
+                Pane layer = (Pane)page.getChildren().get(2);
+                drag(layer, 50, 70, 230, 110);
+                render(stage);
+                var input = (TextArea)stage.getScene().lookup("#inline-text");
+                assertNotNull(input);
+                input.setText("One");
+                assertEquals("One", peer.getFullState().shapes.get(0).getText());
+                input.appendText("\nTwo\nThree");
+                key(input, javafx.scene.input.KeyCode.ENTER, true);
+                assertFalse(page.editingText());
+                var original = page.getFullState().shapes.get(0);
+                assertEquals("One\nTwo\nThree", original.getText());
+                assertTrue(original.getH() > 40);
+                assertEquals(original.getText(), peer.getFullState().shapes.get(0).getText());
+                page.setDrawMode(WhiteboardPane.DrawMode.SELECT);
+                Node group = layer.getChildren().get(0);
+                drag(group, 70, 88, 70, 88);
+                pointer(group, MouseEvent.MOUSE_CLICKED, 70, 88, 2, true);
+                assertFalse(page.editingText(), "Cycling through overlapping objects must not open the editor");
+                pointer(group, MouseEvent.MOUSE_CLICKED, 70, 88, 2, false);
+                input = (TextArea)stage.getScene().lookup("#inline-text");
+                input.setText("Canceled");
+                assertEquals("Canceled", peer.getFullState().shapes.get(0).getText());
+                key(input, javafx.scene.input.KeyCode.ESCAPE, false);
+                assertEquals(original.getText(), peer.getFullState().shapes.get(0).getText());
+                page.setDrawMode(WhiteboardPane.DrawMode.SHAPE_TEXT);
+                drag(layer, 70, 88, 70, 88);
+                input = (TextArea)stage.getScene().lookup("#inline-text");
+                input.setText("Changed");
+                input.appendText(" again");
+                drag(layer, 500, 500, 500, 500);
+                assertFalse(page.editingText(), "Click away should commit without opening another editor");
+                assertEquals(1, page.getFullState().shapes.size());
+                assertEquals(original.getText(), page.undo().shapes.get(0).getText());
+                assertTrue(page.undo().shapes.isEmpty());
+                assertNull(page.undo());
+                page.redo();
+                assertEquals("Changed again", page.redo().shapes.get(0).getText());
+                drag(layer, 70, 88, 70, 88);
+                ((TextArea)stage.getScene().lookup("#inline-text")).clear();
+                page.finishText(true);
+                assertTrue(page.getFullState().shapes.isEmpty());
+                assertEquals("Changed again", page.undo().shapes.get(0).getText());
+            } finally { stage.close(); }
+        });
+    }
+
+    @Test void annotationEraserIsTemporaryUntilTheFinalStroke() throws Exception {
+        fx(() -> {
+            var page = new WhiteboardPane(false, null);
+            var line = new StrokeData(List.of(new double[]{40, 75}, new double[]{130, 75}), "#110000", 5, true);
+            page.applyStroke(line);
+            var eraser = new StrokeData(List.of(new double[]{60, 25}, new double[]{60, 100}), "#00000000", 6, true);
+            assertEquals(1, alpha(page, 1, 60, 75));
+            page.applyStrokeProgress(eraser);
+            assertEquals(0, alpha(page, 1, 60, 75));
+            assertEquals(1, page.getFullState().strokes.size());
+            page.setCanvasBgColor(javafx.scene.paint.Color.BLACK, "#122334");
+            assertEquals(0, alpha(page, 1, 60, 75));
+            page.clearStrokeProgress();
+            assertEquals(1, alpha(page, 1, 60, 75));
+            page.applyStrokeProgress(eraser);
+            page.applyStroke(eraser);
+            assertEquals(0, alpha(page, 1, 60, 75));
+            assertEquals(2, page.getFullState().strokes.size());
+        });
+    }
+
     private static void testSharedSlide(TeacherUI teacher, StudentUI student, Stage[] windows) throws Exception {
         var bytes = new java.io.ByteArrayOutputStream();
         var image = new java.awt.image.BufferedImage(800, 600, java.awt.image.BufferedImage.TYPE_INT_RGB);
@@ -290,7 +414,19 @@ class ClassroomUiIT {
             Canvas pen = (Canvas)boards[0].getChildren().get(2);
             drag(pen, 30, 80, 250, 80);
             boards[0].setDrawMode(WhiteboardPane.DrawMode.ERASER);
-            drag(pen, 100, 60, 100, 100);
+        });
+        await(() -> boards[1].getFullState().strokes.size() == 1);
+        fx(() -> {
+            assertEquals(1, alpha(boards[1], 1, 100, 80));
+            var pen = boards[0].getChildren().get(2);
+            pointer(pen, MouseEvent.MOUSE_PRESSED, 100, 60, 1, false);
+            pointer(pen, MouseEvent.MOUSE_DRAGGED, 100, 100, 1, false);
+        });
+        // Hold the pointer down until the student actually sees the erasure.
+        await(() -> alpha(boards[1], 1, 100, 80) == 0);
+        fx(() -> {
+            assertEquals(1, boards[1].getFullState().strokes.size());
+            pointer(boards[0].getChildren().get(2), MouseEvent.MOUSE_RELEASED, 100, 100, 1, false);
         });
         await(() -> boards[1].getFullState().strokes.size() == 2);
         fx(() -> {
@@ -375,6 +511,24 @@ class ClassroomUiIT {
             });
             await(() -> ((TextArea)field(student[0], "codeViewer")).getText().isEmpty());
             testSharedSlide(teacher[0], student[0], windows);
+            WhiteboardPane[] pages = new WhiteboardPane[2];
+            fx(() -> {
+                pages[0] = field(teacher[0], "whiteboardPane");
+                pages[1] = field(student[0], "whiteboardPane");
+                ((TabPane)field(teacher[0], "tabPane")).getSelectionModel().select(0);
+                render(windows[0]);
+                pages[0].setDrawMode(WhiteboardPane.DrawMode.SHAPE_TEXT);
+                drag(pages[0].getChildren().get(2), 100, 100, 320, 150);
+                ((TextArea)pages[0].lookup("#inline-text")).setText("Live");
+            });
+            await(() -> pages[1].getShapeDataMap().size() == 1);
+            fx(() -> ((TextArea)pages[0].lookup("#inline-text")).appendText(" text"));
+            await(() -> pages[1].getFullState().shapes.get(0).getText().equals("Live text"));
+            fx(() -> {
+                assertTrue(pages[0].editingText());
+                key(pages[0].lookup("#inline-text"), javafx.scene.input.KeyCode.ESCAPE, false);
+            });
+            await(() -> pages[1].getShapeDataMap().isEmpty());
             byte[] data = new byte[FileShareData.CHUNK_SIZE * 3 + 47];
             new Random(17).nextBytes(data);
             File file = Files.write(temp.resolve("lecture.bin"), data).toFile();
@@ -409,8 +563,7 @@ class ClassroomUiIT {
         Path original = temp.resolve("slides.pptx"), output = temp.resolve("annotated.pptx");
         try (var deck = new XMLSlideShow(); var stream = Files.newOutputStream(original)) {
             deck.setPageSize(new java.awt.Dimension(720, 540));
-            deck.createSlide();
-            deck.createSlide();
+            for (int i = 0; i < 8; ++i) deck.createSlide();
             deck.write(stream);
         }
         var service = new PptService();
@@ -422,15 +575,27 @@ class ClassroomUiIT {
                     reason -> loaded.completeExceptionally(new IOException(reason))));
             loaded.get(18, TimeUnit.SECONDS);
             fx(() -> {
-                assertEquals(2, service.getTotalSlides());
+                assertEquals(8, service.getTotalSlides());
                 assertEquals(0, service.getCurrentIndex());
                 assertTrue(service.getCurrentSlideData().getImageBytes().length > 0);
-                service.navigate(1, page -> assertEquals(1, page.getSlideIndex()), Assertions::fail);
-                service.navigate(-1, page -> assertEquals(0, page.getSlideIndex()), Assertions::fail);
+            });
+            // Walk past the image cache limit, then jump back to the evicted first slide.
+            for (int target : List.of(1, 2, 3, 4, 5, 6, 7, 0)) {
+                int step = target - service.getCurrentIndex();
+                var moved = new CompletableFuture<SlideData>();
+                fx(() -> service.navigate(step, moved::complete,
+                        msg -> moved.completeExceptionally(new IOException(msg))));
+                assertEquals(target, moved.get(10, TimeUnit.SECONDS).getSlideIndex());
+            }
+            fx(() -> {
                 assertEquals(0, service.getCurrentIndex());
                 service.loadAsync(temp.resolve("missing.pptx").toFile(), () -> error.complete(""), error::complete);
             });
             assertFalse(error.get(5, TimeUnit.SECONDS).isBlank());
+            var retained = new CompletableFuture<SlideData>();
+            fx(() -> service.navigate(1, retained::complete,
+                    msg -> retained.completeExceptionally(new IOException(msg))));
+            assertEquals(1, retained.get(10, TimeUnit.SECONDS).getSlideIndex());
             var arrow = new ShapeData(ShapeData.ShapeType.ARROW, 960, 720, -640, -480, "#0044FF", 4, null, 0, false);
             var ink = new StrokeData(List.of(new double[]{60, 90}, new double[]{300, 90}), "#FF0000", 5, false);
             var erase = new StrokeData(List.of(new double[]{180, 80}, new double[]{180, 100}), "#00000000", 8, false);

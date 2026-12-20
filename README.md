@@ -93,6 +93,17 @@ You can also launch the packaged JAR after building it. Maven bundles JavaFX for
 java -jar target/classroom-collab-1.0-SNAPSHOT.jar
 ```
 
+### Text and selection
+
+- Choose **Text Box** and click to type or drag to set the box width. Click existing text with the same tool or double-click it with **Select/Resize**.
+- **Students see a live preview while you type.** Enter inserts a line. Click outside or press Ctrl+Enter to finish. Escape cancels the edit for everyone. An entire saved edit counts as one undo step. Clear the text and finish to remove the box.
+- With **Select/Resize**, click a smaller shape inside a larger one to select it. Hold Ctrl or Alt and click repeatedly at the same point to cycle through overlapping objects.
+- The eraser updates student screens while you drag. Releasing the pointer finishes one undoable stroke.
+
+### Presenting slides
+
+Open a .pptx file in **PPT Sharing**. The app shows the first slide as soon as it is ready and prepares the next one in the background. It caches up to five rendered slides. Use the arrows or Page Up and Page Down to move between slides. Home and End jump to the first and last slide. While editing text these keys control the caret.
+
 ### Drawing and undo
 
 - The whiteboard opens at **1280x720 (Large)**. Choose **800x500 (Small)** for a smaller drawing area.
@@ -148,6 +159,8 @@ src/main/java/com/classroom/
 │   ├── LoginScreen.java        Role selection and connection screen
 │   ├── TeacherUI.java          Full teacher interface (whiteboard, PPT, code, files)
 │   ├── StudentUI.java          Full student interface (view-only + file saving)
+│   ├── InlineTextEditor.java   Live text entry on the board and slides
+│   ├── ShapePicker.java        Selection of nested and overlapping objects
 │   ├── ZoomBar.java            Per-tab zoom controls and code font sizing
 │   ├── ZoomView.java           Scrollable canvas, slide fitting and file view
 │   └── WhiteboardPane.java     Shared canvas component used by both teacher and student

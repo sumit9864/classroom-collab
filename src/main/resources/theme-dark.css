@@ -306,3 +306,25 @@
     -fx-max-height: 0;
     -fx-opacity: 0;
 }
+
+/* Keep the editor border and caret visible over ink and presentation images. */
+.text-area.inline-text, .text-area.inline-text:focused {
+    -fx-background-color: white;
+    -fx-border-color: #2563eb;
+    -fx-border-width: 1px;
+    -fx-border-radius: 3px;
+    -fx-background-radius: 3px;
+    -fx-padding: 0;
+    -fx-prompt-text-fill: #64748b;
+    -fx-highlight-fill: #bfdbfe;
+    -fx-highlight-text-fill: #172554;
+}
+.inline-text .scroll-pane > .viewport { -fx-background-color: white; -fx-padding: 0; }
+.text-area.inline-text .content {
+    -fx-background-color: white;
+    -fx-padding: 3px;
+}
+.text-area.inline-text.light-ink, .text-area.inline-text.light-ink:focused,
+.inline-text.light-ink .scroll-pane > .viewport, .text-area.inline-text.light-ink .content {
+    -fx-background-color: #142032;
+}

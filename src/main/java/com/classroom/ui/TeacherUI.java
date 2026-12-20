@@ -383,6 +383,8 @@ public class TeacherUI {
         ToggleButton arrowTb    = shapeTool("Arrow",         shapeGroup);
         ToggleButton textTb     = shapeTool("Text Box",      shapeGroup);
         ToggleButton selectTb   = shapeTool("Select/Resize", shapeGroup);
+        textTb.setTooltip(new Tooltip("Click or drag to type. Enter adds a line. Ctrl+Enter saves. Esc cancels."));
+        selectTb.setTooltip(new Tooltip("Click to select the inner object. Alt-click cycles overlaps. Double-click to edit text."));
         freehandTb.setSelected(true);
 
         shapeGroup.selectedToggleProperty().addListener((obs, old, newT) -> {
@@ -539,6 +541,8 @@ public class TeacherUI {
         zoom.register(fileTab, fileView::setZoom);
 
         tabPane.getSelectionModel().selectedItemProperty().addListener((obs, oldTab, newTab) -> {
+            whiteboardPane.finishText(true);
+            pptWhiteboardPane.finishText(true);
             sizeCombo.setDisable(newTab == pptTab);
             boolean drawVisible = (newTab != codeTab && newTab != fileTab);
             toolbar.setVisible(drawVisible);     toolbar.setManaged(drawVisible);
@@ -727,7 +731,7 @@ public class TeacherUI {
 
         stage.getScene().addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
             if (tabPane.getSelectionModel().getSelectedItem() != pptTab) return;
-            if (pptService == null || !pptService.isLoaded()) return;
+            if (pptService == null || !pptService.isLoaded() || pptWhiteboardPane.editingText() || e.getTarget() instanceof TextInputControl) return;
             switch (e.getCode()) {
                 case HOME -> { navigate.accept(-pptService.getCurrentIndex()); e.consume(); }
                 case END -> { navigate.accept(pptService.getTotalSlides() - 1 - pptService.getCurrentIndex()); e.consume(); }

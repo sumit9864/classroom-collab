@@ -11,7 +11,7 @@ import javafx.scene.Cursor;
 import javafx.scene.Group;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
-import javafx.scene.control.TextInputDialog;
+import javafx.application.Platform;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
@@ -82,6 +82,7 @@ public class WhiteboardPane extends StackPane {
     record SlideState(FullState contents, List<BoardAction> undo, List<BoardAction> redo) {}
 
     SlideState saveSlide() {
+        finishText(true);
         return new SlideState(getFullState(), List.copyOf(history), List.copyOf(redoStack));
     }
 
@@ -147,6 +148,8 @@ public class WhiteboardPane extends StackPane {
     // ID of the shape currently being drawn via mousePressed → mouseDragged → mouseReleased.
     // Null when not drawing a shape. Used to stream SHAPE_UPDATE in real time during draw.
     private String currentDragShapeId = null;
+    private InlineTextEditor editor;
+    private boolean creatingShape;
 
     // SELECT mode drag
     private enum SelectAction { NONE, MOVING, RESIZING }
@@ -331,6 +334,14 @@ public class WhiteboardPane extends StackPane {
                 clearHandles();
                 selectedShapeId = null;
             } else if (drawMode != DrawMode.FREEHAND && drawMode != DrawMode.ERASER) {
+                if (drawMode == DrawMode.SHAPE_TEXT) {
+                    var hit = pick(e);
+                    if (hit != null && hit.getType() == ShapeType.TEXT) {
+                        startText(hit, true);
+                        return;
+                    }
+                }
+                creatingShape = true;
                 shapeDragX = e.getX();
                 shapeDragY = e.getY();
                 startPreview(e.getX(), e.getY());
@@ -344,7 +355,7 @@ public class WhiteboardPane extends StackPane {
         shapeOverlayPane.setOnMouseDragged(e -> {
             if (!e.isPrimaryButtonDown()) return;
             e.consume(); // prevent ScrollPane from panning
-            if (drawMode != DrawMode.FREEHAND && drawMode != DrawMode.ERASER && drawMode != DrawMode.SELECT) {
+            if (creatingShape) {
                 if (drawMode == DrawMode.SHAPE_ARROW && currentDragShapeId == null) {
                     if (e.getX() != shapeDragX || e.getY() != shapeDragY) beginShape(e.getX(), e.getY());
                     return;
@@ -368,7 +379,8 @@ public class WhiteboardPane extends StackPane {
         });
         shapeOverlayPane.setOnMouseReleased(e -> {
             e.consume(); // prevent ScrollPane from capturing the event
-            if (drawMode != DrawMode.FREEHAND && drawMode != DrawMode.ERASER && drawMode != DrawMode.SELECT) {
+            if (creatingShape) {
+                creatingShape = false;
                 finalizeShape(e.getX(), e.getY());
             }
         });
@@ -436,19 +448,14 @@ public class WhiteboardPane extends StackPane {
         }
 
         if (drawMode == DrawMode.SHAPE_TEXT) {
-            // TEXT shapes are not pre-created on press — show dialog and create now
-            double x0 = Math.min(shapeDragX, x), y0 = Math.min(shapeDragY, y);
-            double w  = Math.abs(x - shapeDragX),   h  = Math.abs(y - shapeDragY);
-            TextInputDialog dlg = new TextInputDialog();
-            dlg.setTitle("Text Box");
-            dlg.setHeaderText("Enter text for the text box:");
-            dlg.setContentText("Text:");
-            Optional<String> res = dlg.showAndWait();
-            if (!res.isPresent() || res.get().isBlank()) return;
-            ShapeData sd = new ShapeData(ShapeType.TEXT, x0, y0,
-                    Math.max(w, 80), Math.max(h, 28),
-                    toHex(currentColor), strokeWidth, res.get(), 14.0, annotationMode);
-            addShapeInternal(sd); // recordAction + broadcast SHAPE_ADD
+            double width = Math.abs(x - shapeDragX);
+            double height = Math.abs(y - shapeDragY);
+            width = Math.min(getCanvasW(), width < 5 ? 200 : Math.max(60, width));
+            height = Math.min(getCanvasH(), Math.max(36, height));
+            double left = Math.max(0, Math.min(Math.min(shapeDragX, x), getCanvasW() - width));
+            double top = Math.max(0, Math.min(Math.min(shapeDragY, y), getCanvasH() - height));
+            startText(new ShapeData(ShapeType.TEXT, left, top, width, height,
+                    toHex(currentColor), strokeWidth, "", 16, annotationMode), false);
             return;
         }
 
@@ -542,13 +549,71 @@ public class WhiteboardPane extends StackPane {
     }
 
     // ── Shape node construction ───────────────────────────────────────────────
-    private void addShapeInternal(ShapeData sd) {
-        recordAction(new BoardAction(BoardAction.Type.SHAPE_ADD, null, sd.copy(), null));
-        shapeDataMap.put(sd.getId(), sd);
-        Group g = buildGroup(sd);
-        shapeNodeMap.put(sd.getId(), g);
-        shapeOverlayPane.getChildren().add(g);
-        if (onShapeAdded != null) onShapeAdded.accept(sd.copy());
+    private ShapeData pick(MouseEvent e) {
+        var point = shapeOverlayPane.sceneToLocal(e.getSceneX(), e.getSceneY());
+        Collection<ShapeData> candidates = shapeDataMap.values();
+        if (textToolActive()) {
+            candidates = candidates.stream().filter(shape -> shape.getType() == ShapeType.TEXT).toList();
+        }
+        return ShapePicker.pick(candidates, point.getX(), point.getY(),
+                zoomLevel * fitScale, selectedShapeId, e.isAltDown() || e.isControlDown());
+    }
+
+    private void startText(ShapeData shape, boolean existing) {
+        finishText(true);
+        clearHandles();
+        selectedShapeId = null;
+        if (existing) shapeNodeMap.get(shape.getId()).setVisible(false);
+        InlineTextEditor input = new InlineTextEditor(this, shape, existing, this::previewText, this::finishText);
+        editor = input;
+        getChildren().add(input);
+        input.requestFocus();
+        input.positionCaret(input.getLength());
+        Platform.runLater(() -> {
+            if (editor == input) input.requestFocus();
+        });
+    }
+
+    boolean editingText() { return editor != null; }
+
+    boolean textToolActive() { return drawMode == DrawMode.SHAPE_TEXT; }
+
+    private void previewText(InlineTextEditor input) {
+        if (editor != input || (!input.published && input.draft.getText().isBlank())) return;
+        var callback = input.original == null && !input.published ? onShapeAdded : onShapeUpdated;
+        input.published = true;
+        if (callback != null) callback.accept(input.draft.copy());
+    }
+
+    /** Escape rolls back a live preview. Finishing produces at most one undo action. */
+    void finishText(boolean commit) {
+        InlineTextEditor input = editor;
+        if (input == null) return;
+        editor = null;
+        input.detach();
+        getChildren().remove(input);
+        ShapeData draft = input.draft;
+        ShapeData original = input.original;
+        String id = draft.getId();
+        if (original != null) shapeNodeMap.get(id).setVisible(true);
+
+        if (!commit || (original != null && Objects.equals(draft.getText(), original.getText()))) {
+            if (input.published) {
+                if (original == null && onShapeRemoved != null) onShapeRemoved.accept(id);
+                if (original != null && onShapeUpdated != null) onShapeUpdated.accept(original.copy());
+            }
+            return;
+        }
+        if (draft.getText().isBlank()) {
+            if (original != null) removeShape(id);
+            if ((original != null || input.published) && onShapeRemoved != null) onShapeRemoved.accept(id);
+            return;
+        }
+        if (original == null) addShape(draft.copy());
+        else updateShape(draft.copy());
+        var callback = original == null && !input.published ? onShapeAdded : onShapeUpdated;
+        if (callback != null) callback.accept(draft.copy());
+        if (drawMode == DrawMode.SELECT) selectShape(id);
     }
 
     /** Builds a Group node from ShapeData. Optionally attaches interactive handlers. */
@@ -680,10 +745,11 @@ public class WhiteboardPane extends StackPane {
         g.setOnMousePressed(e -> {
             if (drawMode != DrawMode.SELECT || !e.isPrimaryButtonDown()) return;
             e.consume();
-            selectShape(id);
+            ShapeData hit = pick(e);
+            selectShape(hit == null ? id : hit.getId());
             selectAction = SelectAction.MOVING;
             sDragX = e.getSceneX(); sDragY = e.getSceneY();
-            ShapeData sd = shapeDataMap.get(id);
+            ShapeData sd = shapeDataMap.get(selectedShapeId);
             if (sd != null) { 
                 origX = sd.getX(); origY = sd.getY();
                 origSdCopy = sd.copy(); 
@@ -694,7 +760,7 @@ public class WhiteboardPane extends StackPane {
             e.consume();
             double dx = (e.getSceneX() - sDragX) / (zoomLevel * fitScale);
             double dy = (e.getSceneY() - sDragY) / (zoomLevel * fitScale);
-            ShapeData sd = shapeDataMap.get(id);
+            ShapeData sd = shapeDataMap.get(selectedShapeId);
             if (sd == null) return;
             sd.setX(origX + dx); sd.setY(origY + dy);
             syncNodeFromData(sd);
@@ -710,7 +776,7 @@ public class WhiteboardPane extends StackPane {
             if (drawMode != DrawMode.SELECT || selectAction != SelectAction.MOVING) return;
             e.consume();
             selectAction = SelectAction.NONE;
-            ShapeData sd = shapeDataMap.get(id);
+            ShapeData sd = shapeDataMap.get(selectedShapeId);
             if (sd != null && origSdCopy != null) {
                 if (sd.getX() != origSdCopy.getX() || sd.getY() != origSdCopy.getY()) {
                     recordAction(new BoardAction(BoardAction.Type.SHAPE_UPDATE, null, sd.copy(), origSdCopy));
@@ -722,22 +788,12 @@ public class WhiteboardPane extends StackPane {
 
         // Double-click: edit text content (TEXT shapes only, SELECT mode)
         g.setOnMouseClicked(e -> {
-            if (drawMode != DrawMode.SELECT || e.getClickCount() != 2) return;
-            ShapeData sd = shapeDataMap.get(id);
+            if (drawMode != DrawMode.SELECT || e.getClickCount() != 2
+                    || e.isAltDown() || e.isControlDown()) return;
+            ShapeData sd = shapeDataMap.get(selectedShapeId);
             if (sd == null || sd.getType() != ShapeType.TEXT) return;
             e.consume();
-            ShapeData oldSdCopy = sd.copy();
-            TextInputDialog dlg = new TextInputDialog(sd.getText() != null ? sd.getText() : "");
-            dlg.setTitle("Edit Text Box");
-            dlg.setHeaderText("Edit the text content:");
-            dlg.setContentText("Text:");
-            Optional<String> res = dlg.showAndWait();
-            if (!res.isPresent() || res.get().isBlank()) return;
-            if (Objects.equals(sd.getText(), res.get())) return;
-            sd.setText(res.get());
-            syncNodeFromData(sd);
-            recordAction(new BoardAction(BoardAction.Type.SHAPE_UPDATE, null, sd.copy(), oldSdCopy));
-            if (onShapeUpdated != null) onShapeUpdated.accept(sd.copy());
+            startText(sd, true);
         });
     }
 
@@ -906,6 +962,7 @@ public class WhiteboardPane extends StackPane {
 
     /** Teacher clicked "Delete Shape" button. */
     public void deleteSelectedShape() {
+        finishText(true);
         if (selectedShapeId == null) return;
         String id = selectedShapeId;
         clearHandles();
@@ -917,7 +974,12 @@ public class WhiteboardPane extends StackPane {
     /** Returns a full snapshot of current whiteboard state for late-joining students. */
     public FullState getFullState() {
         List<ShapeData> shapes = new ArrayList<>(shapeDataMap.size());
-        for (ShapeData shape : shapeDataMap.values()) shapes.add(shape.copy());
+        // A late join during typing sees the same preview as existing students.
+        ShapeData preview = editor != null && editor.published ? editor.draft : null;
+        for (ShapeData shape : shapeDataMap.values()) {
+            shapes.add(preview != null && shape.getId().equals(preview.getId()) ? preview.copy() : shape.copy());
+        }
+        if (preview != null && editor.original == null) shapes.add(preview.copy());
         return new FullState(getCanvasW(), getCanvasH(), new ArrayList<>(liveStrokes), shapes);
     }
 
@@ -928,6 +990,8 @@ public class WhiteboardPane extends StackPane {
 
     /** Received snapshots never create local undo history. */
     public void applyFullState(FullState state) {
+        finishText(false);
+        creatingShape = false;
         history.clear();
         redoStack.clear();
         replaceContents(state, true);
@@ -953,6 +1017,7 @@ public class WhiteboardPane extends StackPane {
     }
 
     public void setDrawMode(DrawMode mode) {
+        finishText(true);
         this.drawMode = mode;
         boolean shapeOrSelect = (mode != DrawMode.FREEHAND && mode != DrawMode.ERASER);
         shapeOverlayPane.setMouseTransparent(!shapeOrSelect || !teacherMode);
@@ -1090,6 +1155,7 @@ public class WhiteboardPane extends StackPane {
     public void clearAnnotations() { clearLayer(true, true); }
 
     private void clearLayer(boolean annotations, boolean remember) {
+        finishText(true);
         clearStrokeProgress();
         var ids = shapeDataMap.values().stream().filter(s -> s.isAnnotation() == annotations)
                 .map(ShapeData::getId).toList();
@@ -1105,6 +1171,7 @@ public class WhiteboardPane extends StackPane {
     }
 
     public FullState undo() {
+        finishText(true);
         if (history.isEmpty()) return null;
         BoardAction action = history.removeLast();
         redoStack.addLast(action);
@@ -1130,6 +1197,7 @@ public class WhiteboardPane extends StackPane {
     }
 
     public FullState redo() {
+        finishText(true);
         if (redoStack.isEmpty()) return null;
         BoardAction action = redoStack.removeLast();
         history.addLast(action);
