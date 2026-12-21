@@ -400,7 +400,13 @@ public class WhiteboardPane extends StackPane {
         if (previewNode != null) shapeOverlayPane.getChildren().remove(previewNode);
         Color c = currentColor;
         switch (drawMode) {
-            case SHAPE_RECT: case SHAPE_TEXT: {
+            case SHAPE_TEXT: {
+                Rectangle guide = new Rectangle(x, y, 1, 1);
+                InlineTextEditor.styleGuide(guide, zoomLevel * fitScale);
+                previewNode = guide;
+                break;
+            }
+            case SHAPE_RECT: {
                 Rectangle r = new Rectangle(x, y, 1, 1);
                 r.setStroke(c); r.setFill(Color.TRANSPARENT); r.setStrokeWidth(strokeWidth);
                 r.getStrokeDashArray().addAll(6.0, 3.0);
@@ -566,7 +572,8 @@ public class WhiteboardPane extends StackPane {
         if (existing) shapeNodeMap.get(shape.getId()).setVisible(false);
         InlineTextEditor input = new InlineTextEditor(this, shape, existing, this::previewText, this::finishText);
         editor = input;
-        getChildren().add(input);
+        InlineTextEditor.styleGuide(input.outline, zoomLevel * fitScale);
+        getChildren().addAll(input, input.outline);
         input.requestFocus();
         input.positionCaret(input.getLength());
         Platform.runLater(() -> {
@@ -591,7 +598,7 @@ public class WhiteboardPane extends StackPane {
         if (input == null) return;
         editor = null;
         input.detach();
-        getChildren().remove(input);
+        getChildren().removeAll(input, input.outline);
         ShapeData draft = input.draft;
         ShapeData original = input.original;
         String id = draft.getId();
@@ -655,16 +662,16 @@ public class WhiteboardPane extends StackPane {
                 break;
             }
             case TEXT: {
-                Rectangle border = new Rectangle(sd.getX(), sd.getY(), sd.getW(), sd.getH());
-                border.setStroke(c.deriveColor(0, 1, 1, 0.6));
-                border.setFill(Color.TRANSPARENT);
-                border.setStrokeWidth(1);
-                border.getStrokeDashArray().addAll(4.0, 2.0);
-                Text txt = new Text(sd.getX() + 4, sd.getY() + sd.getFontSize() + 4, sd.getText());
+                // Retain the hit area for moving or reopening blank parts of the box.
+                Rectangle hitArea = new Rectangle(sd.getX(), sd.getY(), sd.getW(), sd.getH());
+                hitArea.setFill(Color.TRANSPARENT);
+                Text txt = new Text(sd.getX() + 4, sd.getY() + 4, sd.getText());
+                // Use the same top inset as the editor, independent of the OS font's baseline.
+                txt.setTextOrigin(javafx.geometry.VPos.TOP);
                 txt.setFill(c);
                 txt.setFont(Font.font(sd.getFontSize()));
                 txt.setWrappingWidth(sd.getW() - 8);
-                g.getChildren().addAll(border, txt);
+                g.getChildren().addAll(hitArea, txt);
                 break;
             }
         }
@@ -722,7 +729,7 @@ public class WhiteboardPane extends StackPane {
                     } else if (n instanceof Text) {
                         Text t = (Text) n;
                         t.setText(sd.getText() != null ? sd.getText() : "");
-                        t.setX(sd.getX() + 4); t.setY(sd.getY() + sd.getFontSize() + 4);
+                        t.setX(sd.getX() + 4); t.setY(sd.getY() + 4);
                         t.setWrappingWidth(sd.getW() - 8);
                     }
                 }
@@ -1331,6 +1338,7 @@ public class WhiteboardPane extends StackPane {
         // coordinates in the parent Group and breaking the centering StackPane layout.
         scaleTransform.setX(level * fitScale);
         scaleTransform.setY(level * fitScale);
+        if (editor != null) InlineTextEditor.styleGuide(editor.outline, level * fitScale);
         refreshResolution(false);
     }
 

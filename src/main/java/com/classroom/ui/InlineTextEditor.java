@@ -10,6 +10,10 @@ import javafx.scene.control.TextArea;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseEvent;
+import javafx.scene.paint.Color;
+import javafx.scene.shape.Rectangle;
+import javafx.scene.shape.StrokeLineCap;
+import javafx.scene.shape.StrokeType;
 import javafx.scene.text.Font;
 import javafx.scene.text.Text;
 import javafx.util.Duration;
@@ -20,6 +24,7 @@ import java.util.function.Consumer;
 final class InlineTextEditor extends TextArea {
     final ShapeData original;
     final ShapeData draft;
+    final Rectangle outline = new Rectangle();
     boolean published;
     private final PauseTransition timer = new PauseTransition(Duration.millis(50));
     private final Text measure = new Text();
@@ -39,8 +44,14 @@ final class InlineTextEditor extends TextArea {
         setId("inline-text");
         getStyleClass().add("inline-text");
         setWrapText(true);
-        var ink = javafx.scene.paint.Color.web(shape.getStrokeHex());
-        if (ink.getBrightness() > 0.75 && ink.getGreen() > 0.60) getStyleClass().add("light-ink");
+        // Keep the guide above the TextArea skin and out of its scrolling viewport.
+        outline.setId("text-guide");
+        outline.setManaged(false);
+        outline.setMouseTransparent(true);
+        outline.xProperty().bind(layoutXProperty());
+        outline.yProperty().bind(layoutYProperty());
+        outline.widthProperty().bind(widthProperty());
+        outline.heightProperty().bind(heightProperty());
         setPromptText("Type here…");
         setFont(Font.font(shape.getFontSize()));
         setStyle("-fx-font-family: 'System'; -fx-font-size: " + shape.getFontSize()
@@ -79,11 +90,25 @@ final class InlineTextEditor extends TextArea {
         });
     }
 
+    static void styleGuide(Rectangle guide, double scale) {
+        double pixel = 1 / Math.max(0.01, scale);
+        guide.setFill(null);
+        guide.setStroke(Color.BLACK);
+        guide.setStrokeType(StrokeType.INSIDE);
+        guide.setStrokeLineCap(StrokeLineCap.BUTT);
+        guide.setStrokeWidth(1.35 * pixel);
+        guide.getStrokeDashArray().setAll(3 * pixel, 2 * pixel);
+    }
+
     private void resizeToText() {
         measure.setText(getText().isEmpty() ? " " : getText());
         double height = Math.max(minHeight, Math.ceil(measure.getLayoutBounds().getHeight()) + 12);
         draft.setH(height);
-        double w = Math.max(60, draft.getW()), h = Math.min(availableHeight, Math.max(32, height + 10));
+        // Reserve the extra line padding only when content needs it. A box
+        // drawn taller than the text stays at the exact size the teacher drew.
+        double w = Math.max(16, draft.getW());
+        double h = Math.min(availableHeight, Math.max(minHeight,
+                Math.ceil(measure.getLayoutBounds().getHeight()) + 22));
         // Keep the caret accessible for a box placed at the edge of the page.
         resizeRelocate(draft.getX(), draft.getY(), w, h);
     }

@@ -307,24 +307,22 @@
     -fx-opacity: 0;
 }
 
-/* Keep the editor border and caret visible over ink and presentation images. */
-.text-area.inline-text, .text-area.inline-text:focused {
-    -fx-background-color: white;
-    -fx-border-color: #2563eb;
-    -fx-border-width: 1px;
-    -fx-border-radius: 3px;
-    -fx-background-radius: 3px;
+/* The page paints the editing guide separately from the scrolling text skin. */
+.text-area.inline-text, .text-area.inline-text:focused,
+.text-area.inline-text .scroll-pane, .text-area.inline-text .scroll-pane > .viewport,
+.text-area.inline-text .content, .text-area.inline-text:focused .content,
+.text-area.inline-text .corner {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-border-width: 0;
     -fx-padding: 0;
-    -fx-prompt-text-fill: #64748b;
+}
+.text-area.inline-text, .text-area.inline-text:focused {
+    -fx-prompt-text-fill: #77849a;
     -fx-highlight-fill: #bfdbfe;
     -fx-highlight-text-fill: #172554;
 }
-.inline-text .scroll-pane > .viewport { -fx-background-color: white; -fx-padding: 0; }
-.text-area.inline-text .content {
-    -fx-background-color: white;
-    -fx-padding: 3px;
-}
-.text-area.inline-text.light-ink, .text-area.inline-text.light-ink:focused,
-.inline-text.light-ink .scroll-pane > .viewport, .text-area.inline-text.light-ink .content {
-    -fx-background-color: #142032;
+.text-area.inline-text .scroll-pane .content,
+.text-area.inline-text:focused .scroll-pane .content {
+    -fx-padding: 4px;
 }
