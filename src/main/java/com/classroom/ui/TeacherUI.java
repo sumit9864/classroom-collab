@@ -276,11 +276,9 @@ public class TeacherUI {
         pptWhiteboardPane.setDisable(true); // no annotations until a slide is loaded
 
         // ── MAIN TOOLBAR ───────────────────────────────────────────────────
-        ColorPicker colorPicker = new ColorPicker(Color.BLACK);
-        colorPicker.setTooltip(new Tooltip("Stroke Color"));
-        colorPicker.setOnAction(e -> {
-            whiteboardPane.setCurrentColor(colorPicker.getValue());
-            pptWhiteboardPane.setCurrentColor(colorPicker.getValue());
+        InkPalette colorPicker = new InkPalette(color -> {
+            whiteboardPane.setCurrentColor(color);
+            pptWhiteboardPane.setCurrentColor(color);
         });
 
         Slider widthSlider = new Slider(1, 12, WhiteboardPane.DEFAULT_STROKE_WIDTH);

@@ -1292,7 +1292,7 @@ public class WhiteboardPane extends StackPane {
     private GraphicsContext activeGc()         { return annotationMode ? annGc : wbGc; }
     private static String toHex(Color c) {
         return String.format("#%02X%02X%02X",
-                (int)(c.getRed()*255), (int)(c.getGreen()*255), (int)(c.getBlue()*255));
+                Math.round(c.getRed()*255), Math.round(c.getGreen()*255), Math.round(c.getBlue()*255));
     }
 
     private static void positionArrow(Group group, ShapeData sd) {
