@@ -469,7 +469,6 @@ public class TeacherUI {
 
         codeEditor = new TextArea();
         codeEditor.setPromptText("Type or paste code here \u2014 it broadcasts to students automatically...");
-        codeEditor.setFont(javafx.scene.text.Font.font("Monospaced", 14));
         codeEditor.setWrapText(false);
         codeEditor.setStyle(CODE_EDITOR_LIGHT);
         HBox.setHgrow(codeEditor, Priority.ALWAYS);
@@ -477,7 +476,6 @@ public class TeacherUI {
         lineNumbers = new TextArea("1");
         lineNumbers.setEditable(false);
         lineNumbers.setFocusTraversable(false);
-        lineNumbers.setFont(javafx.scene.text.Font.font("Monospaced", 14));
         lineNumbers.setWrapText(false);
         lineNumbers.setStyle(CODE_NUMS_LIGHT);
 

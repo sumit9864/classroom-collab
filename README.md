@@ -93,7 +93,14 @@ You can also launch the packaged JAR after building it. Maven bundles JavaFX for
 java -jar target/classroom-collab-1.0-SNAPSHOT.jar
 ```
 
+### Ink colors and code font
+
+- Open **Color** on the teacher toolbar to choose among 130 swatches. Use the first column for black, grays and white. For a custom color, enter a six-digit value such as `#3355FF` in **Hex** and press Enter or click **Apply**. The choice applies to new ink, shapes and text on the whiteboard and slides.
+- Both code views and the line numbers use bundled Maple Mono Regular. There is no font installation step. The application falls back to the system monospace font if the bundled font cannot load. The font is distributed under the SIL Open Font License 1.1 in [MapleMono-LICENSE.txt](src/main/resources/fonts/MapleMono-LICENSE.txt).
+
 ### Text and selection
+
+- The text background is transparent. Pick an ink color that contrasts with the board or slide. The black dotted guide is visible only to the teacher while placing or editing a box. Saved text has no visible border. Click anywhere within the original text area to reopen it with **Text Box**.
 
 - Choose **Text Box** and click to type or drag to set the box width. Click existing text with the same tool or double-click it with **Select/Resize**.
 - **Students see a live preview while you type.** Enter inserts a line. Click outside or press Ctrl+Enter to finish. Escape cancels the edit for everyone. An entire saved edit counts as one undo step. Clear the text and finish to remove the box.
@@ -159,6 +166,7 @@ src/main/java/com/classroom/
 │   ├── LoginScreen.java        Role selection and connection screen
 │   ├── TeacherUI.java          Full teacher interface (whiteboard, PPT, code, files)
 │   ├── StudentUI.java          Full student interface (view-only + file saving)
+│   ├── InkPalette.java         Grid and custom color entry
 │   ├── InlineTextEditor.java   Live text entry on the board and slides
 │   ├── ShapePicker.java        Selection of nested and overlapping objects
 │   ├── ZoomBar.java            Per-tab zoom controls and code font sizing

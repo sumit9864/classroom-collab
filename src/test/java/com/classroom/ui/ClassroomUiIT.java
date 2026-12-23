@@ -6,6 +6,7 @@ import com.classroom.server.TeacherServer;
 import com.classroom.util.PptService;
 import javafx.application.Platform;
 import javafx.scene.Node;
+import javafx.scene.paint.Color;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.Pane;
@@ -137,6 +138,7 @@ class ClassroomUiIT {
                     in.fire();
                     render(stage);
                     assertEquals(15.4, editor.getFont().getSize(), 0.01);
+                    assertEquals("Maple Mono", editor.getFont().getFamily());
                     assertEquals(editor.getFont(), gutter.getFont());
                     assertEquals("1\n2\n3", gutter.getText());
                     assertEquals("abc\ndef\n", editor.getText());
@@ -304,6 +306,94 @@ class ClassroomUiIT {
             assertEquals(Set.of(inner.getId()), pane.getShapeDataMap().keySet());
             assertEquals(2, pane.undo().shapes.size());
             assertEquals(80, pane.undo().shapes.get(0).getX());
+        });
+    }
+
+    @Test void paletteSharesSwatchesAndCustomColorsAcrossDrawingSurfaces() throws Exception {
+        fx(() -> {
+            Stage stage = new Stage();
+            var teacher = new TeacherUI(stage, null);
+            teacher.show();
+            try {
+                render(stage);
+                var palette = (InkPalette)stage.getScene().lookup("#ink-palette");
+                palette.show();
+                var popup = ((CustomMenuItem)palette.getItems().get(0)).getContent();
+                var grid = (Canvas)popup.lookup("#ink-grid");
+                assertEquals(Color.BLACK, InkPalette.colorAt(0));
+                assertEquals(Color.WHITE, InkPalette.colorAt(117));
+                assertEquals(Color.RED, InkPalette.colorAt(53));
+                pointer(grid, MouseEvent.MOUSE_CLICKED, 33, 99, 1, false);
+                assertFalse(palette.isShowing());
+                WhiteboardPane board = field(teacher, "whiteboardPane");
+                WhiteboardPane slide = field(teacher, "pptWhiteboardPane");
+                assertEquals(Color.RED, field(board, "currentColor"));
+                assertEquals(Color.RED, field(slide, "currentColor"));
+                palette.show();
+                TextField hex = (TextField)popup.lookup("#ink-hex");
+                hex.setText("invalid");
+                hex.fireEvent(new javafx.event.ActionEvent());
+                assertTrue(palette.isShowing());
+                hex.setText("#5A1D87");
+                hex.fireEvent(new javafx.event.ActionEvent());
+                assertFalse(palette.isShowing());
+                assertEquals(Color.web("#5A1D87"), field(board, "currentColor"));
+                assertEquals(Color.web("#5A1D87"), field(slide, "currentColor"));
+            } finally { stage.close(); }
+        });
+    }
+
+    @Test void textGuideIsStableOverInkAndDisappearsAfterEditing() throws Exception {
+        fx(() -> {
+            Stage stage = new Stage();
+            var page = new WhiteboardPane(true, null);
+            page.setCanvasSize(300, 160);
+            page.setCanvasBgColor(Color.web("#75DCBE"), "#75DCBE");
+            var scene = new javafx.scene.Scene(new javafx.scene.Group(page), 910, 500);
+            stage.setScene(scene);
+            stage.show();
+            try {
+                page.setDrawMode(WhiteboardPane.DrawMode.SHAPE_TEXT);
+                var layer = (Pane)page.getChildren().get(2);
+                drag(layer, 30, 30, 250, 120);
+                var input = (InlineTextEditor)page.lookup("#inline-text");
+                input.setText("abc");
+                for (String theme : List.of("light", "dark")) {
+                    scene.getStylesheets().setAll(getClass().getResource("/theme-" + theme + ".css").toExternalForm());
+                    for (double zoom : new double[]{0.5, 1, 1.3, 3}) {
+                        page.setZoom(zoom);
+                        input.appendText("d");
+                        render(stage);
+                        var before = page.snapshot(null, null);
+                        input.deletePreviousChar();
+                        render(stage);
+                        var after = page.snapshot(null, null);
+                        assertEquals("abc", input.getText());
+                        assertEquals(0xff75dcbe, after.getPixelReader().getArgb((int)(200*zoom), (int)(90*zoom)));
+                        int x = (int)(30*zoom), y = (int)(30*zoom);
+                        int right = (int)(250*zoom)-1, bottom = (int)(120*zoom)-1;
+                        for (int edge = 0; edge < 4; edge++) {
+                            int dark = 0;
+                            for (int i = 2; i < (edge < 2 ? right-x : bottom-y)-1; i++) {
+                                int px = edge < 2 ? x+i : edge == 2 ? x : right;
+                                int py = edge < 2 ? (edge == 0 ? y : bottom) : y+i;
+                                int pixel = after.getPixelReader().getArgb(px,py);
+                                assertEquals(before.getPixelReader().getArgb(px,py), pixel);
+                                if (((pixel >> 8) & 255) < 160) dark++;
+                            }
+                            assertTrue(dark > 6, "Missing edge " + edge + " at zoom " + zoom);
+                        }
+                    }
+                }
+                page.setZoom(1);
+                page.finishText(true);
+                assertNull(page.lookup("#text-guide"));
+                var reader = page.snapshot(null, null).getPixelReader();
+                for (int x = 29; x <= 251; x++) {
+                    assertEquals(0xff75dcbe, reader.getArgb(x, 30));
+                    assertEquals(0xff75dcbe, reader.getArgb(x, 120));
+                }
+            } finally { stage.close(); }
         });
     }
 

@@ -213,7 +213,6 @@ public class StudentUI {
         codeViewer = new TextArea();
         codeViewer.setEditable(false);
         codeViewer.setPromptText("Waiting for teacher to share code...");
-        codeViewer.setFont(javafx.scene.text.Font.font("Monospaced", 14));
         codeViewer.setWrapText(false);
         codeViewer.setStyle(CODE_VIEWER_LIGHT);
         HBox.setHgrow(codeViewer, Priority.ALWAYS);
@@ -221,7 +220,6 @@ public class StudentUI {
         lineNumbers = new TextArea("1");
         lineNumbers.setEditable(false);
         lineNumbers.setFocusTraversable(false);
-        lineNumbers.setFont(javafx.scene.text.Font.font("Monospaced", 14));
         lineNumbers.setWrapText(false);
         lineNumbers.setStyle(CODE_NUMS_LIGHT);
 

@@ -1,0 +1,18 @@
+/* Shared color roles for session setup, navigation and roster. */
+.setup, .workspace {
+    -fx-font-family: "DM Sans";
+    -cc-ink: #121d39; -cc-muted: #445471; -cc-card: #ffffff; -cc-surface: #f6f9fe;
+    -cc-border: #dae2ef; -cc-quiet: #eff4ff; -cc-active: #194fdb; -cc-soft: #eaf1ff;
+    -cc-field: #ffffff; -cc-stroke: #c5d1e4; -cc-alert: #b42038; -cc-alert-bg: #fff1f2;
+    -cc-glyph: -cc-ink; -cc-hover: #eef3ff;
+    -cc-shadow: dropshadow(gaussian, rgba(36,58,104,.14),12,.05,0,3);
+}
+.setup:dark, .workspace:dark {
+    -cc-ink: #f3f6ff; -cc-muted: #bccbe1; -cc-card: #172339; -cc-surface: #0d1525;
+    -cc-border: #34445f; -cc-quiet: #1b2c47; -cc-active: #99cdff; -cc-soft: #233a61;
+    -cc-field: #0e1627; -cc-stroke: #40506a; -cc-alert: #ffadb4; -cc-alert-bg: #412633;
+    -cc-hover: #263b5c; -cc-shadow: dropshadow(gaussian, rgba(0,0,0,.25),12,.05,0,3);
+}
+.glyph { -fx-stroke: -cc-glyph; -fx-fill: null; }
+.brand-symbol { -fx-stroke: #2353df; -fx-fill: null; }
+.workspace:dark .brand-symbol { -fx-stroke: #92b4ff; }

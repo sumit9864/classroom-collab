@@ -16,6 +16,17 @@ import java.util.function.DoubleConsumer;
 
 /** Local display preferences. Selecting a tab never changes another tab or sends a message. */
 final class ZoomBar extends HBox {
+    private static final String CODE_FONT = loadCodeFont();
+
+    private static String loadCodeFont() {
+        var url = ZoomBar.class.getResource("/fonts/MapleMono-Regular.woff");
+        if (url != null) {
+            Font font = Font.loadFont(url.toExternalForm(), 14);
+            if (font != null) return font.getFamily();
+        }
+        return "Monospaced";
+    }
+
     private static final int MIN = 50, MAX = 300, STEP = 10;
     private final Button minus = new Button("Zoom \u2212");
     private final Button reset = new Button("100%");
@@ -56,7 +67,7 @@ final class ZoomBar extends HBox {
         numbers.setMaxWidth(Region.USE_PREF_SIZE);
         numbers.textProperty().addListener((obs, old, value) -> sizeGutter(numbers));
         register(tab, zoom -> {
-            Font font = Font.font("Monospaced", 14 * zoom);
+            Font font = Font.font(CODE_FONT, 14 * zoom);
             double line = code.getScrollTop() / code.getFont().getSize();
             code.setFont(font);
             numbers.setFont(font);
