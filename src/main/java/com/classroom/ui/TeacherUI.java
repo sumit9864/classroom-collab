@@ -13,7 +13,6 @@ import com.classroom.util.PptService;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
-import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.image.Image;
 import javafx.scene.layout.*;
@@ -37,41 +36,9 @@ import javafx.util.Duration;
 
 public class TeacherUI {
 
-    // ── Theme constants ────────────────────────────────────────────────────
-    private static final String THEME_DARK  = "/theme-dark.css";
-    private static final String THEME_LIGHT = "/theme-light.css";
-    private static final Color  DARK_CANVAS    = Color.web("#1a2035");
-    private static final String DARK_CONTAINER = "#0d1117";
-    private static final Color  LIGHT_CANVAS    = Color.WHITE;
-    private static final String LIGHT_CONTAINER = "#e0e0e0";
-    private static final String CODE_EDITOR_DARK  =
-            "-fx-control-inner-background: #1e1e1e; -fx-text-fill: #d4d4d4; " +
-            "-fx-background-color: #1e1e1e; -fx-background-insets: 0; -fx-padding: 0; " +
-            "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-border-width: 0;";
-    private static final String CODE_NUMS_DARK    =
-            "-fx-control-inner-background: #252526; -fx-text-fill: #858585; " +
-            "-fx-background-color: #252526; -fx-background-insets: 0; -fx-padding: 0; " +
-            "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-border-width: 0;";
-    private static final String CODE_AREA_DARK    = "-fx-background-color: #1e1e1e; -fx-border-width: 0;";
-    private static final String CODE_EDITOR_LIGHT =
-            "-fx-control-inner-background: #fafafa; -fx-text-fill: #1e1e1e; " +
-            "-fx-background-color: #fafafa; -fx-background-insets: 0; -fx-padding: 0; " +
-            "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-border-width: 0;";
-    private static final String CODE_NUMS_LIGHT   =
-            "-fx-control-inner-background: #f0f0f0; -fx-text-fill: #888888; " +
-            "-fx-background-color: #f0f0f0; -fx-background-insets: 0; -fx-padding: 0; " +
-            "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-border-width: 0;";
-    private static final String CODE_AREA_LIGHT   = "-fx-background-color: #fafafa; -fx-border-width: 0;";
+    private AppTheme theme;
+    private Workspace workspace;
 
-    // ── File-sharing constant ──────────────────────────────────────────────
-    // Must match FileShareData.CHUNK_SIZE; referenced here for clarity.
-    private static final int CHUNK_SIZE = FileShareData.CHUNK_SIZE;
-
-    // ── Theme state ────────────────────────────────────────────────────────
-    private boolean isDarkTheme = false;
-    private Scene   mainScene;
-
-    // ── Dynamic refs updated on theme switch ───────────────────────────────
     private TextArea codeEditor;
     private TextArea lineNumbers;
     private HBox     codeArea;
@@ -98,7 +65,6 @@ public class TeacherUI {
     private Tab     pptTab;
     private Tab     codeTab;
     private Tab     fileTab;
-    private Label   studentCountLabel;
     private ZoomView fileView;
 
     // ── Per-slide markings store (PPT export) ─────────────────────────────────
@@ -148,94 +114,21 @@ public class TeacherUI {
 
     public void setServer(TeacherServer server) { this.server = server; }
 
-    // ── Theme application ──────────────────────────────────────────────────
-    private void applyTheme(boolean dark) {
-        isDarkTheme = dark;
-        if (mainScene == null) return;
-        mainScene.getStylesheets().clear();
-        mainScene.getStylesheets().add(
-                getClass().getResource(dark ? THEME_DARK : THEME_LIGHT).toExternalForm());
-        whiteboardPane.setCanvasBgColor(dark ? DARK_CANVAS : LIGHT_CANVAS,
-                                        dark ? DARK_CONTAINER : LIGHT_CONTAINER);
-        pptWhiteboardPane.setCanvasBgColor(dark ? DARK_CANVAS : LIGHT_CANVAS,
-                                           dark ? DARK_CONTAINER : LIGHT_CONTAINER);
-        if (codeEditor  != null) codeEditor .setStyle(dark ? CODE_EDITOR_DARK : CODE_EDITOR_LIGHT);
-        if (lineNumbers != null) lineNumbers.setStyle(dark ? CODE_NUMS_DARK   : CODE_NUMS_LIGHT);
-        if (codeArea    != null) codeArea   .setStyle(dark ? CODE_AREA_DARK   : CODE_AREA_LIGHT);
-    }
+    public void show() { show(false); }
 
-    // ── show() ─────────────────────────────────────────────────────────────
-    public void show() {
-
-        // ── THEME TOGGLE ───────────────────────────────────────────────────
-        Button themeBtn = new Button("\u263E  Dark Mode");
-        themeBtn.getStyleClass().add("btn-theme");
-        themeBtn.setOnAction(e -> {
-            isDarkTheme = !isDarkTheme;
-            applyTheme(isDarkTheme);
-            themeBtn.setText(isDarkTheme ? "\u2600  Light Mode" : "\u263E  Dark Mode");
-        });
-
-        // ── TOP BAR ───────────────────────────────────────────────────────
-        Label titleLabel = new Label("Classroom Collaboration");
-        titleLabel.getStyleClass().add("lbl-topbar");
-
-        Separator titleSep = new Separator(javafx.geometry.Orientation.VERTICAL);
-        titleSep.setPadding(new Insets(0, 4, 0, 4));
-
-        Label roleLabel = new Label("Teacher");
-        roleLabel.getStyleClass().add("role-teacher");
-
-        String localIp;
-        try { localIp = InetAddress.getLocalHost().getHostAddress(); }
-        catch (Exception ex) { localIp = "Unknown"; }
-
-        Label ipLabel = new Label("  " + localIp + "  :  " +
-                (server != null ? server.getPort() : "\u2014"));
-        ipLabel.getStyleClass().add("lbl-ip");
-        HBox.setHgrow(ipLabel, Priority.ALWAYS);
-
-        Button stopButton = new Button("Stop Session");
-        stopButton.getStyleClass().add("btn-danger");
-        stopButton.setOnAction(e -> stage.close());
-
-        ToggleButton syncTabsBtn = new ToggleButton("🔓 Lock Tabs");
+    void show(boolean dark) {
+        theme = new AppTheme(dark);
+        ToggleButton syncTabsBtn = new ToggleButton("Lock tabs", Glyph.OPEN.view(17));
         syncTabsBtn.getStyleClass().add("btn-sync");
-        syncTabsBtn.setPrefWidth(130);
-        syncTabsBtn.setAlignment(Pos.CENTER);
+        syncTabsBtn.setId("lock-tabs");
         syncTabsBtn.setOnAction(e -> {
-            if (syncTabsBtn.isSelected()) {
-                syncTabsBtn.setText("🔒 Unlock Tabs");
-                if (server != null) {
-                    server.broadcast(new Message(MessageType.TAB_SWITCH, tabPane.getSelectionModel().getSelectedIndex(), "Teacher"));
-                }
-            } else {
-                syncTabsBtn.setText("🔓 Lock Tabs");
-                if (server != null) {
-                    server.broadcast(new Message(MessageType.TAB_SWITCH, -1, "Teacher")); // -1 to unlock
-                }
-            }
+            boolean locked = syncTabsBtn.isSelected();
+            syncTabsBtn.setText(locked ? "Unlock tabs" : "Lock tabs");
+            syncTabsBtn.setGraphic((locked ? Glyph.LOCK : Glyph.OPEN).view(17));
+            if (server != null) server.broadcast(new Message(MessageType.TAB_SWITCH,
+                    locked ? tabPane.getSelectionModel().getSelectedIndex() : -1, "Teacher"));
         });
 
-        HBox topBar = new HBox(10, titleLabel, titleSep, roleLabel, ipLabel, themeBtn, syncTabsBtn, stopButton);
-        topBar.setAlignment(Pos.CENTER_LEFT);
-        topBar.getStyleClass().add("top-bar");
-
-        // ── LEFT PANEL ─────────────────────────────────────────────────────
-        Label listHeader = new Label("Connected Students");
-        listHeader.getStyleClass().add("lbl-panel-header");
-
-        studentCountLabel = new Label("0 students");
-        studentCountLabel.getStyleClass().add("lbl-count");
-
-        VBox studentHeaderBox = new VBox(2, listHeader, studentCountLabel);
-        studentHeaderBox.setAlignment(Pos.CENTER_LEFT);
-
-        VBox leftPanel = new VBox(10, studentHeaderBox, studentListView);
-        leftPanel.getStyleClass().add("left-panel");
-        VBox.setVgrow(studentListView, Priority.ALWAYS);
-
-        // ── WHITEBOARD PANE ────────────────────────────────────────────────
         whiteboardPane = new WhiteboardPane(true, stroke -> {
             if (server != null) {
                 MessageType type = stroke.isAnnotation()
@@ -428,6 +321,7 @@ public class TeacherUI {
         pptFileLabel.getStyleClass().add("lbl-subtitle");
         HBox.setHgrow(pptFileLabel, Priority.ALWAYS);
         pptFileLabel.setMinWidth(0);
+        pptFileLabel.setPrefWidth(0);
         pptFileLabel.setMaxWidth(Double.MAX_VALUE);
         Tooltip pptTip = new Tooltip();
         pptTip.textProperty().bind(pptFileLabel.textProperty());
@@ -470,14 +364,14 @@ public class TeacherUI {
         codeEditor = new TextArea();
         codeEditor.setPromptText("Type or paste code here \u2014 it broadcasts to students automatically...");
         codeEditor.setWrapText(false);
-        codeEditor.setStyle(CODE_EDITOR_LIGHT);
+        codeEditor.getStyleClass().add("code-text");
         HBox.setHgrow(codeEditor, Priority.ALWAYS);
 
         lineNumbers = new TextArea("1");
         lineNumbers.setEditable(false);
         lineNumbers.setFocusTraversable(false);
         lineNumbers.setWrapText(false);
-        lineNumbers.setStyle(CODE_NUMS_LIGHT);
+        lineNumbers.getStyleClass().add("code-text");
 
         codeEditor.textProperty().addListener((obs, old, text) -> {
             int lines = codeEditor.getParagraphs().size();
@@ -487,7 +381,7 @@ public class TeacherUI {
         });
 
         codeArea = new HBox(lineNumbers, codeEditor);
-        codeArea.setStyle(CODE_AREA_LIGHT);
+        codeArea.getStyleClass().add("code-panel");
         VBox.setVgrow(codeArea, Priority.ALWAYS);
 
         codeEditor.setTextFormatter(new TextFormatter<>(change -> {
@@ -551,21 +445,11 @@ public class TeacherUI {
         toolbar.setVisible(true);     toolbar.setManaged(true);
         shapeToolbar.setVisible(true); shapeToolbar.setManaged(true);
 
-        // ── ROOT ───────────────────────────────────────────────────────────
-        VBox topSection = new VBox(topBar, toolbar, shapeToolbar);
-        BorderPane root = new BorderPane();
-        root.setTop(topSection);
-        root.setLeft(leftPanel);
-        root.setCenter(tabPane);
-        HBox editButtons = new HBox(8, undoBtn, redoBtn, clearBoard, clearAnnotations);
+        HBox editButtons = new HBox(6, undoBtn, redoBtn, clearBoard, clearAnnotations);
         editButtons.managedProperty().bind(toolbar.visibleProperty());
         editButtons.visibleProperty().bind(toolbar.visibleProperty());
-        Region gap = new Region();
-        HBox.setHgrow(gap, Priority.ALWAYS);
-        HBox status = new HBox(editButtons, gap, zoom);
-        status.setAlignment(Pos.CENTER_RIGHT);
-        status.getStyleClass().add("status-bar");
-        root.setBottom(status);
+        workspace = new Workspace(tabPane, zoom, theme, true, sessionAddress());
+        workspace.teacher(stage, syncTabsBtn, studentListView, toolbar, shapeToolbar, editButtons);
 
         // ── PPT SERVICE ────────────────────────────────────────────────────
         pptService = new PptService();
@@ -703,24 +587,7 @@ public class TeacherUI {
             if (server != null) server.stop();
         });
 
-        stage.setMinWidth(900);
-        stage.setMinHeight(540);
-
-        mainScene = stage.getScene();
-        if (mainScene != null) {
-            mainScene.setRoot(root);
-            mainScene.getStylesheets().clear();
-            mainScene.getStylesheets().add(getClass().getResource(THEME_LIGHT).toExternalForm());
-        } else {
-            javafx.geometry.Rectangle2D screenBounds = javafx.stage.Screen.getPrimary().getVisualBounds();
-            mainScene = new Scene(root, screenBounds.getWidth(), screenBounds.getHeight());
-            mainScene.getStylesheets().add(getClass().getResource(THEME_LIGHT).toExternalForm());
-            stage.setScene(mainScene);
-        }
-
-        whiteboardPane.setCanvasBgColor(LIGHT_CANVAS, LIGHT_CONTAINER);
-        pptWhiteboardPane.setCanvasBgColor(LIGHT_CANVAS, LIGHT_CONTAINER);
-
+        workspace.open(stage, 900, whiteboardPane, pptWhiteboardPane);
         stage.setTitle("Classroom Collaboration — Teacher");
         stage.setMaximized(true);
         stage.show();
@@ -822,7 +689,7 @@ public class TeacherUI {
                         " over LAN may take some time and will temporarily slow down " +
                         "whiteboard updates.\n\nContinue?");
                 warn.getDialogPane().getStylesheets().add(
-                        getClass().getResource(isDarkTheme ? THEME_DARK : THEME_LIGHT).toExternalForm());
+                        theme.sheet());
                 java.util.Optional<ButtonType> result = warn.showAndWait();
                 if (result.isEmpty() || result.get() != ButtonType.OK) return;
             }
@@ -843,7 +710,7 @@ public class TeacherUI {
         String transferId = UUID.randomUUID().toString();
         String fileName   = file.getName();
         long   fileSize   = file.length();
-        int totalChunks = (int) Math.ceil((double) fileSize / CHUNK_SIZE);
+        int totalChunks = (int) Math.ceil((double) fileSize / FileShareData.CHUNK_SIZE);
 
         // ── Build UI row for this transfer ─────────────────────────────────
         Label nameLbl = new Label(fileName);
@@ -883,7 +750,7 @@ public class TeacherUI {
                 try (FileInputStream input = new FileInputStream(file)) {
                     long remaining = fileSize;
                     for (int i = 0; i < totalChunks; i++) {
-                        int wanted = (int) Math.min(remaining, CHUNK_SIZE);
+                        int wanted = (int) Math.min(remaining, FileShareData.CHUNK_SIZE);
                         byte[] bytes = input.readNBytes(wanted);
                         if (bytes.length != wanted) throw new IOException("File changed during transfer");
                         remaining -= wanted;
@@ -976,18 +843,39 @@ public class TeacherUI {
         alert.setHeaderText(header);
         alert.setContentText(content);
         alert.getDialogPane().getStylesheets().add(
-                getClass().getResource(isDarkTheme ? THEME_DARK : THEME_LIGHT).toExternalForm());
+                theme.sheet());
         alert.showAndWait();
     }
 
-    public void refreshStudentList() {
-        List<String> names = (server != null) ? server.getConnectedNames() : List.of();
-        Platform.runLater(() -> {
-            studentListView.getItems().setAll(names);
-            if (studentCountLabel != null) {
-                int count = names.size();
-                studentCountLabel.setText(count + (count == 1 ? " student" : " students"));
+    private String sessionAddress() {
+        if (server == null) return "Offline";
+        // Some Linux hosts resolve their own name to a loopback address.
+        // Prefer an active LAN interface so the displayed address works from another PC.
+        try {
+            var interfaces = java.net.NetworkInterface.getNetworkInterfaces();
+            while (interfaces.hasMoreElements()) {
+                var network = interfaces.nextElement();
+                if (!network.isUp() || network.isLoopback() || network.isVirtual()) continue;
+                var addresses = network.getInetAddresses();
+                while (addresses.hasMoreElements()) {
+                    InetAddress address = addresses.nextElement();
+                    if (address instanceof java.net.Inet4Address && address.isSiteLocalAddress())
+                        return address.getHostAddress() + ":" + server.getPort();
+                }
             }
-        });
+            InetAddress local = InetAddress.getLocalHost();
+            if (!local.isLoopbackAddress()) {
+                String ip = local.getHostAddress();
+                return (local instanceof java.net.Inet6Address ? "[" + ip + "]" : ip) + ":" + server.getPort();
+            }
+        } catch (IOException ignored) {
+            // The host can still run a local session without an available LAN address.
+        }
+        return "Port " + server.getPort();
+    }
+
+    public void refreshStudentList() {
+        Platform.runLater(() -> studentListView.getItems().setAll(
+                server != null ? server.getConnectedNames() : List.of()));
     }
 }

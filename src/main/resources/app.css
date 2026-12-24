@@ -16,3 +16,78 @@
 .glyph { -fx-stroke: -cc-glyph; -fx-fill: null; }
 .brand-symbol { -fx-stroke: #2353df; -fx-fill: null; }
 .workspace:dark .brand-symbol { -fx-stroke: #92b4ff; }
+/* Session chrome. Module content keeps its own editor and drawing styles. */
+.workspace {
+    -fx-padding: 14 16; -fx-background-color: -cc-surface;
+}
+.workspace .workspace-header { -fx-padding: 0 0 10 0; }
+.workspace .workspace-footer { -fx-padding: 10 0 0 0; }
+.workspace .floating {
+    -fx-background-color: -cc-card; -fx-background-radius: 14; -fx-border-color: -cc-border;
+    -fx-border-width: 1; -fx-border-radius: 14; -fx-padding: 6; -fx-effect: -cc-shadow;
+}
+.workspace .floating .label, .workspace .floating.label {
+    -fx-text-fill: -cc-ink; -fx-font-size: 13.5; -fx-graphic-text-gap: 8; -fx-font-weight: bold;
+}
+.workspace .floating .button, .workspace .floating .toggle-button {
+    -fx-background-color: transparent; -fx-border-color: transparent; -fx-background-radius: 9;
+    -fx-border-radius: 9; -fx-font-family: "DM Sans"; -fx-font-weight: bold; -fx-font-size: 13.5;
+    -fx-text-fill: -cc-ink; -fx-padding: 7 10; -fx-graphic-text-gap: 7; -fx-min-height: 34;
+    -fx-cursor: hand; -fx-alignment: center;
+}
+.workspace .floating .button:hover, .workspace .floating .toggle-button:hover { -fx-background-color: -cc-hover; }
+.workspace .floating .toggle-button:selected {
+    -fx-background-color: -cc-soft; -fx-text-fill: -cc-active; -cc-glyph: -cc-active;
+}
+.workspace .floating .button:focused, .workspace .floating .toggle-button:focused,
+.workspace .toolbar-main .radio-button:focused, .workspace .toolbar-shape .toggle-button:focused {
+    -fx-border-color: -cc-active;
+}
+.workspace .floating .toggle-button:disabled { -fx-opacity: .46; }
+.workspace .floating .end { -fx-background-color: #d3263b; -fx-text-fill: white; -fx-padding: 7 15; }
+.workspace .floating .end:hover { -fx-background-color: #b6192d; }
+.workspace .floating .leave { -fx-background-color: -cc-alert-bg; -fx-text-fill: -cc-alert; -fx-padding: 7 16; }
+.workspace .floating .leave:hover { -fx-background-color: #ba1d36; -fx-text-fill: white; }
+.workspace .floating .live, .workspace #session-name { -fx-padding: 0 9; }
+.workspace .floating .rule {
+    -fx-background-color: -cc-border; -fx-min-width: 1; -fx-pref-width: 1; -fx-max-height: 21;
+}
+.workspace .brand { -fx-spacing: 10; -fx-padding: 7 11; }
+.workspace .brand .wordmark { -fx-font-size: 16; }
+.workspace .brand .role-badge {
+    -fx-background-color: -cc-soft; -fx-text-fill: -cc-active; -fx-font-size: 12;
+    -fx-padding: 4 9; -fx-background-radius: 7;
+}
+.workspace #lock-notice { -fx-padding: 13; -fx-text-fill: -cc-muted; }
+.workspace .address-panel { -fx-padding: 13 16; }
+.workspace .address-panel .label { -fx-font-weight: normal; -fx-font-size: 14; }
+.workspace .floating.roster { -fx-min-width: 232; -fx-pref-width: 260; -fx-max-width: 292; -fx-padding: 10; }
+.workspace .roster-title { -fx-padding: 0 5; }
+.workspace .roster .list-view { -fx-background-color: transparent; -fx-border-color: transparent; -fx-padding: 0; }
+.workspace .roster .list-cell { -fx-background-color: transparent; -fx-text-fill: -cc-ink; -fx-graphic-text-gap: 11; -fx-padding: 11 8; }
+.workspace .roster .list-cell:filled:selected { -fx-background-color: -cc-soft; -fx-background-radius: 8; }
+.workspace .roster .placeholder .label { -fx-text-fill: -cc-muted; -fx-font-weight: normal; }
+.workspace .modules {
+    -fx-tab-min-height: 0; -fx-tab-max-height: 0; -fx-background-color: -cc-card;
+    -fx-border-color: -cc-border; -fx-border-radius: 7; -fx-background-radius: 7; -fx-padding: 1;
+}
+.workspace .modules > .tab-header-area, .workspace .modules > .tab-header-area > .headers-region > .tab {
+    -fx-padding: 0; -fx-border-width: 0; -fx-max-height: 0; -fx-pref-height: 0; -fx-opacity: 0;
+}
+.workspace .toolbar-main, .workspace .toolbar-shape {
+    -fx-background-color: -cc-card; -fx-border-color: -cc-border; -fx-border-width: 1;
+    -fx-background-radius: 10; -fx-border-radius: 10; -fx-padding: 5 9;
+}
+.workspace .toolbar-shape .toggle-button, .workspace .toolbar-shape .button { -fx-padding: 6 9; }
+.workspace .toolbar-main .lbl-section { -fx-text-fill: -cc-muted; }
+.workspace .code-panel, .workspace .code-text, .workspace .code-text .content {
+    -fx-control-inner-background: -cc-card; -fx-text-fill: -cc-ink; -fx-background-color: -cc-card;
+    -fx-border-width: 0; -fx-background-insets: 0; -fx-background-radius: 0; -fx-padding: 0;
+}
+.workspace .line-numbers, .workspace .line-numbers .content {
+    -fx-control-inner-background: -cc-surface; -fx-background-color: -cc-surface; -fx-text-fill: -cc-muted;
+}
+.workspace .code-text .content { -fx-padding: 8 5; }
+.workspace .ppt-controls { -fx-padding: 7 10; -fx-spacing: 8; }
+.workspace .ppt-controls .button { -fx-padding: 7 10; -fx-font-size: 13; }
+.workspace .toolbar-main .slider .axis { -fx-tick-label-fill: -cc-muted; }
