@@ -28,9 +28,9 @@ final class ZoomBar extends HBox {
     }
 
     private static final int MIN = 50, MAX = 300, STEP = 10;
-    private final Button minus = new Button("Zoom \u2212");
+    private final Button minus = new Button("", Glyph.MINUS.view(19));
     private final Button reset = new Button("100%");
-    private final Button plus = new Button("Zoom +");
+    private final Button plus = new Button("", Glyph.PLUS.view(19));
     private final Map<Tab, Integer> levels = new HashMap<>();
     private final Map<Tab, DoubleConsumer> targets = new HashMap<>();
     private final TabPane tabs;
@@ -42,7 +42,11 @@ final class ZoomBar extends HBox {
         minus.setId("zoom-out");
         plus.setId("zoom-in");
         reset.setId("zoom-reset");
-        reset.setMinWidth(74);
+        reset.setMinWidth(56);
+        minus.setAccessibleText("Zoom out");
+        plus.setAccessibleText("Zoom in");
+        minus.setTooltip(new Tooltip("Zoom out"));
+        plus.setTooltip(new Tooltip("Zoom in"));
         reset.setTooltip(new Tooltip("Reset this tab to 100%"));
         reset.setAccessibleText("Reset zoom to 100 percent");
         minus.setOnAction(e -> change(-STEP));

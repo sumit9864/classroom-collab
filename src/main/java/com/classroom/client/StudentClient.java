@@ -118,6 +118,9 @@ public class StudentClient {
         System.out.println("[StudentClient] Disconnected.");
     }
 
+    public String getStudentName() { return studentName; }
+    public String getSessionAddress() { return host + ":" + port; }
+
     /** Returns true if the socket is open and connected. */
     public boolean isConnected() {
         return socket != null && socket.isConnected() && !socket.isClosed();
