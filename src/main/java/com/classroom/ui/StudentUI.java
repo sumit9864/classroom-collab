@@ -13,14 +13,10 @@ import com.classroom.ui.WhiteboardPane.FullState;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
-import javafx.geometry.Rectangle2D;
-import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.image.Image;
 import javafx.scene.layout.*;
-import javafx.scene.paint.Color;
 import javafx.stage.FileChooser;
-import javafx.stage.Screen;
 import javafx.stage.Stage;
 
 import java.io.ByteArrayInputStream;
@@ -39,37 +35,9 @@ import javafx.util.Duration;
 
 public class StudentUI {
 
-    // ── Theme constants ────────────────────────────────────────────────────
-    private static final String THEME_DARK  = "/theme-dark.css";
-    private static final String THEME_LIGHT = "/theme-light.css";
-    private static final Color  DARK_CANVAS    = Color.web("#1a2035");
-    private static final String DARK_CONTAINER = "#0d1117";
-    private static final Color  LIGHT_CANVAS    = Color.WHITE;
-    private static final String LIGHT_CONTAINER = "#e0e0e0";
-    private static final String CODE_VIEWER_DARK  =
-            "-fx-control-inner-background: #1e1e1e; -fx-text-fill: #d4d4d4; " +
-            "-fx-background-color: #1e1e1e; -fx-background-insets: 0; -fx-padding: 0; " +
-            "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-border-width: 0;";
-    private static final String CODE_NUMS_DARK    =
-            "-fx-control-inner-background: #252526; -fx-text-fill: #858585; " +
-            "-fx-background-color: #252526; -fx-background-insets: 0; -fx-padding: 0; " +
-            "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-border-width: 0;";
-    private static final String CODE_AREA_DARK    = "-fx-background-color: #1e1e1e; -fx-border-width: 0;";
-    private static final String CODE_VIEWER_LIGHT =
-            "-fx-control-inner-background: #fafafa; -fx-text-fill: #1e1e1e; " +
-            "-fx-background-color: #fafafa; -fx-background-insets: 0; -fx-padding: 0; " +
-            "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-border-width: 0;";
-    private static final String CODE_NUMS_LIGHT   =
-            "-fx-control-inner-background: #f0f0f0; -fx-text-fill: #888888; " +
-            "-fx-background-color: #f0f0f0; -fx-background-insets: 0; -fx-padding: 0; " +
-            "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-border-width: 0;";
-    private static final String CODE_AREA_LIGHT   = "-fx-background-color: #fafafa; -fx-border-width: 0;";
+    private AppTheme theme;
+    private Workspace workspace;
 
-    // ── Theme state ────────────────────────────────────────────────────────
-    private boolean isDarkTheme = false;
-    private Scene   mainScene;
-
-    // ── Code panel dynamic refs ────────────────────────────────────────────
     private TextArea codeViewer;
     private TextArea lineNumbers;
     private HBox     codeArea;
@@ -77,7 +45,6 @@ public class StudentUI {
     // ── Core state ─────────────────────────────────────────────────────────
     private final Stage stage;
     private StudentClient client;
-    private final Label statusLabel;
     private WhiteboardPane whiteboardPane;
 
     // Phase 3
@@ -135,62 +102,14 @@ public class StudentUI {
     public StudentUI(Stage stage, StudentClient client) {
         this.stage = stage;
         this.client = client;
-        this.statusLabel = new Label("Connected");
-        this.statusLabel.getStyleClass().add("lbl-status-ok");
     }
 
     public void setClient(StudentClient client) { this.client = client; }
 
-    // ── Theme application ──────────────────────────────────────────────────
-    private void applyTheme(boolean dark) {
-        isDarkTheme = dark;
-        if (mainScene == null) return;
-        mainScene.getStylesheets().clear();
-        mainScene.getStylesheets().add(
-                getClass().getResource(dark ? THEME_DARK : THEME_LIGHT).toExternalForm());
-        whiteboardPane.setCanvasBgColor(dark ? DARK_CANVAS : LIGHT_CANVAS,
-                                        dark ? DARK_CONTAINER : LIGHT_CONTAINER);
-        pptWhiteboardPane.setCanvasBgColor(dark ? DARK_CANVAS : LIGHT_CANVAS,
-                                           dark ? DARK_CONTAINER : LIGHT_CONTAINER);
-        if (codeViewer  != null) codeViewer .setStyle(dark ? CODE_VIEWER_DARK : CODE_VIEWER_LIGHT);
-        if (lineNumbers != null) lineNumbers.setStyle(dark ? CODE_NUMS_DARK   : CODE_NUMS_LIGHT);
-        if (codeArea    != null) codeArea   .setStyle(dark ? CODE_AREA_DARK   : CODE_AREA_LIGHT);
-    }
+    public void show() { show(false); }
 
-    // ── show() ─────────────────────────────────────────────────────────────
-    public void show() {
-
-        // ── THEME TOGGLE ───────────────────────────────────────────────────
-        Button themeBtn = new Button("\u263E  Dark Mode");
-        themeBtn.getStyleClass().add("btn-theme");
-        themeBtn.setOnAction(e -> {
-            isDarkTheme = !isDarkTheme;
-            applyTheme(isDarkTheme);
-            themeBtn.setText(isDarkTheme ? "\u2600  Light Mode" : "\u263E  Dark Mode");
-        });
-
-        // ── TOP BAR ───────────────────────────────────────────────────────
-        Label titleLabel = new Label("Classroom Collaboration");
-        titleLabel.getStyleClass().add("lbl-topbar");
-
-        Separator titleSep = new Separator(javafx.geometry.Orientation.VERTICAL);
-        titleSep.setPadding(new Insets(0, 4, 0, 4));
-
-        Label roleLabel = new Label("Student");
-        roleLabel.getStyleClass().add("role-student");
-        HBox.setHgrow(roleLabel, Priority.ALWAYS);
-
-        Button disconnectButton = new Button("Disconnect");
-        disconnectButton.getStyleClass().add("btn-danger");
-        disconnectButton.setOnAction(e -> {
-            if (client != null) client.disconnect();
-            stage.close();
-        });
-
-        HBox topBar = new HBox(10, titleLabel, titleSep, roleLabel, themeBtn, disconnectButton);
-        topBar.setAlignment(Pos.CENTER_LEFT);
-        topBar.getStyleClass().add("top-bar");
-
+    void show(boolean dark) {
+        theme = new AppTheme(dark);
         // ── WHITEBOARDS ────────────────────────────────────────────────────
         whiteboardPane    = new WhiteboardPane(false, null);
         pptWhiteboardPane = new WhiteboardPane(false, null);
@@ -214,14 +133,14 @@ public class StudentUI {
         codeViewer.setEditable(false);
         codeViewer.setPromptText("Waiting for teacher to share code...");
         codeViewer.setWrapText(false);
-        codeViewer.setStyle(CODE_VIEWER_LIGHT);
+        codeViewer.getStyleClass().add("code-text");
         HBox.setHgrow(codeViewer, Priority.ALWAYS);
 
         lineNumbers = new TextArea("1");
         lineNumbers.setEditable(false);
         lineNumbers.setFocusTraversable(false);
         lineNumbers.setWrapText(false);
-        lineNumbers.setStyle(CODE_NUMS_LIGHT);
+        lineNumbers.getStyleClass().add("code-text");
 
         codeViewer.textProperty().addListener((obs, old, text) -> {
             int lines = codeViewer.getParagraphs().size();
@@ -231,7 +150,7 @@ public class StudentUI {
         });
 
         codeArea = new HBox(lineNumbers, codeViewer);
-        codeArea.setStyle(CODE_AREA_LIGHT);
+        codeArea.getStyleClass().add("code-panel");
         VBox.setVgrow(codeArea, Priority.ALWAYS);
 
         Button copyBtn = new Button("⎘  Copy to Clipboard");
@@ -280,22 +199,9 @@ public class StudentUI {
             }
         });
 
-        // ── BOTTOM STATUS BAR ──────────────────────────────────────────────
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-
-        Label dotLabel = new Label("●");
-        dotLabel.getStyleClass().add("text-success");
-
-        HBox statusBar = new HBox(8, dotLabel, statusLabel, spacer, zoom);
-        statusBar.setAlignment(Pos.CENTER_LEFT);
-        statusBar.getStyleClass().add("status-bar");
-
-        // ── ROOT ───────────────────────────────────────────────────────────
-        BorderPane root = new BorderPane();
-        root.setTop(topBar);
-        root.setCenter(tabPane);
-        root.setBottom(statusBar);
+        workspace = new Workspace(tabPane, zoom, theme, false,
+                client == null ? "Offline" : client.getSessionAddress());
+        workspace.student(stage, client == null ? "Student" : client.getStudentName());
 
         stage.setOnHidden(e -> {
             if (client != null) client.disconnect();
@@ -306,9 +212,6 @@ public class StudentUI {
             }
             pendingFiles.clear();
         });
-        stage.setMinWidth(800);
-        stage.setMinHeight(540);
-
         if (client != null) {
             client.setOnDisconnect(() -> {
                 if (stage.isShowing()) {
@@ -317,28 +220,14 @@ public class StudentUI {
                     alert.setHeaderText("Disconnected from teacher");
                     alert.setContentText("The session has ended or the network connection was lost.");
                     alert.getDialogPane().getStylesheets().add(
-                            getClass().getResource(isDarkTheme ? THEME_DARK : THEME_LIGHT).toExternalForm());
+                            theme.sheet());
                     alert.showAndWait();
                     stage.close();
                 }
             });
         }
 
-        mainScene = stage.getScene();
-        if (mainScene != null) {
-            mainScene.setRoot(root);
-            mainScene.getStylesheets().clear();
-            mainScene.getStylesheets().add(getClass().getResource(THEME_LIGHT).toExternalForm());
-        } else {
-            Rectangle2D screenBounds = Screen.getPrimary().getVisualBounds();
-            mainScene = new Scene(root, screenBounds.getWidth(), screenBounds.getHeight());
-            mainScene.getStylesheets().add(getClass().getResource(THEME_LIGHT).toExternalForm());
-            stage.setScene(mainScene);
-        }
-
-        whiteboardPane.setCanvasBgColor(LIGHT_CANVAS, LIGHT_CONTAINER);
-        pptWhiteboardPane.setCanvasBgColor(LIGHT_CANVAS, LIGHT_CONTAINER);
-
+        workspace.open(stage, 800, whiteboardPane, pptWhiteboardPane);
         stage.setTitle("Classroom Collaboration — Student");
         stage.setMaximized(true);
         stage.show();
@@ -631,7 +520,7 @@ public class StudentUI {
                 alert.setHeaderText(null);
                 alert.setContentText("Session ended by teacher.");
                 alert.getDialogPane().getStylesheets().add(
-                        getClass().getResource(isDarkTheme ? THEME_DARK : THEME_LIGHT).toExternalForm());
+                        theme.sheet());
                 alert.showAndWait();
                 stage.close();
                 break;
@@ -702,9 +591,7 @@ public class StudentUI {
                 int tabIndex = (Integer) msg.getPayload();
                 if (tabIndex < -1 || tabIndex >= tabPane.getTabs().size()) break;
                 forcedTabIndex = tabIndex;
-                if (tabIndex != -1) {
-                    tabPane.getSelectionModel().select(tabIndex);
-                }
+                workspace.follow(tabIndex);
                 break;
 
             default:
@@ -748,7 +635,7 @@ public class StudentUI {
         a.setHeaderText(header);
         a.setContentText(content);
         a.getDialogPane().getStylesheets().add(
-                getClass().getResource(isDarkTheme ? THEME_DARK : THEME_LIGHT).toExternalForm());
+                theme.sheet());
         a.showAndWait();
     }
 }
