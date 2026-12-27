@@ -16,6 +16,89 @@
 .glyph { -fx-stroke: -cc-glyph; -fx-fill: null; }
 .brand-symbol { -fx-stroke: #2353df; -fx-fill: null; }
 .workspace:dark .brand-symbol { -fx-stroke: #92b4ff; }
+.setup {
+    -fx-background-color: #fcfdff,
+        radial-gradient(center 8% 4%, radius 48%, #ded7ff, transparent),
+        radial-gradient(center 91% 9%, radius 49%, #c5f2f7, transparent),
+        radial-gradient(center 76% 103%, radius 45%, #f6e0f6, transparent),
+        radial-gradient(center 0% 100%, radius 47%, #d8eaff, transparent);
+}
+.setup:dark {
+    -fx-background-color: #090f21,
+        radial-gradient(center 9% 4%, radius 45%, #251755, transparent),
+        radial-gradient(center 91% 9%, radius 43%, #063948, transparent),
+        radial-gradient(center 76% 103%, radius 42%, #391d3e, transparent),
+        radial-gradient(center 0% 100%, radius 44%, #112853, transparent);
+}
+.setup .wave { -fx-fill: null; -fx-stroke: rgba(123,122,232,.24); -fx-stroke-width: 1.3; }
+.setup:dark .wave { -fx-stroke: rgba(155,157,250,.14); }
+.setup .label { -fx-text-fill: -cc-ink; }
+.setup .setup-brand { -fx-font-size: 26; -fx-font-weight: bold; }
+.setup .logo-tile { -fx-background-color: white; -fx-background-radius: 15; }
+.setup .headline, .setup .headline-accent, .setup .form-title {
+    -fx-font-weight: bold; -fx-font-size: 61;
+}
+.setup .headline-accent { -fx-text-fill: linear-gradient(to right, #6244d6, #334ee1, #00799c); }
+.setup:dark .headline-accent { -fx-text-fill: #99e4ff; }
+.setup .underline { -fx-fill: null; -fx-stroke: #8c7df2; -fx-stroke-width: 4; -fx-stroke-line-cap: round; }
+.setup .setup-description { -fx-font-size: 23; -fx-text-fill: -cc-muted; -fx-line-spacing: 6; }
+.setup .feature-name { -fx-font-size: 20; -fx-font-weight: bold; }
+.setup .feature-info, .setup .form-helper { -fx-font-size: 16; -fx-text-fill: -cc-muted; }
+.feature-icon, .setup .theme-switch {
+    -fx-background-color: -cc-card; -fx-border-color: -cc-border; -fx-border-radius: 13;
+    -fx-background-radius: 13; -cc-glyph: -cc-active;
+}
+.setup .theme-switch { -fx-cursor: hand; -cc-glyph: -cc-ink; -fx-padding: 0; }
+.setup .theme-switch:hover { -fx-background-color: -cc-soft; }
+.session-card {
+    -fx-background-color: -cc-card; -fx-border-color: -cc-border;
+    -fx-background-radius: 32; -fx-border-radius: 32;
+    -fx-effect: dropshadow(gaussian,rgba(60,72,127,.15),42,.04,0,12);
+}
+.setup:dark .session-card { -fx-background-color: #151e32; -fx-effect: null; }
+.setup .role-picker {
+    -fx-background-color: -cc-surface; -fx-border-color: -cc-border;
+    -fx-background-radius: 15; -fx-border-radius: 15; -fx-padding: 4;
+}
+.setup .role-toggle, .setup .btn-primary {
+    -fx-background-color: transparent; -fx-border-color: transparent;
+    -fx-background-radius: 11; -fx-border-radius: 11; -fx-text-fill: -cc-muted;
+    -cc-glyph: -cc-muted; -fx-graphic-text-gap: 12; -fx-cursor: hand; -fx-font-size: 18; -fx-font-weight: bold;
+}
+.setup .role-toggle:hover { -fx-background-color: -cc-hover; }
+.setup .role-toggle:selected {
+    -fx-background-color: linear-gradient(to right,#ebe7ff,#d9f5ff);
+    -fx-border-color: #aaaff3; -fx-text-fill: #3b46bd; -cc-glyph: #3b46bd;
+}
+.setup:dark .role-toggle:selected {
+    -fx-background-color: linear-gradient(to right,#3d3979,#1f4565);
+    -fx-border-color: #6883b1; -fx-text-fill: white; -cc-glyph: white;
+}
+.setup .form-title { -fx-font-size: 40; }
+.setup .form-hint { -fx-font-size: 19; -fx-text-fill: -cc-muted; }
+.setup .form-label { -fx-font-size: 17; -fx-font-weight: bold; }
+.setup .login-field {
+    -fx-background-color: -cc-field; -fx-border-color: -cc-stroke; -fx-background-radius: 11;
+    -fx-border-radius: 11; -fx-padding: 0 17; -fx-font-size: 18; -fx-text-fill: -cc-ink;
+    -fx-prompt-text-fill: #60718b; -fx-highlight-fill: #425ada;
+}
+.setup:dark .login-field { -fx-prompt-text-fill: #97aac4; }
+.setup .network-tip {
+    -fx-font-size: 16.5; -fx-text-fill: -cc-muted; -cc-glyph: -cc-active; -fx-graphic-text-gap: 16;
+    -fx-background-radius: 11; -fx-background-color: -cc-quiet; -fx-padding: 0 16;
+}
+.setup .form-error { -fx-font-size: 15; -fx-text-fill: -cc-alert; -fx-font-weight: bold; }
+.setup .btn-primary {
+    -fx-background-color: linear-gradient(to right,#6043d8,#06779d); -fx-text-fill: white; -cc-glyph: white;
+}
+.setup:dark .btn-primary {
+    -fx-background-color: linear-gradient(to right,#a69aff,#62d9f6); -fx-text-fill: #0d1833; -cc-glyph: #0d1833;
+}
+.setup .btn-primary:hover { -fx-effect: dropshadow(gaussian,rgba(55,112,244,.32),14,.1,0,4); }
+.setup .login-field:focused, .setup .role-toggle:focused, .setup .button:focused {
+    -fx-border-color: -cc-active; -fx-border-width: 2;
+}
+
 /* Session chrome. Module content keeps its own editor and drawing styles. */
 .workspace {
     -fx-padding: 14 16; -fx-background-color: -cc-surface;
