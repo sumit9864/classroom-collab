@@ -88,6 +88,207 @@ class ClassroomUiIT {
         stage.getScene().getRoot().layout();
     }
 
+    private static Stage login() {
+        var s = new Stage();
+        s.setScene(new LoginScreen().buildScene(s));
+        s.show();
+        render(s);
+        return s;
+    }
+
+    private static ButtonBase control(Stage s, String id) {
+        return (ButtonBase) s.getScene().lookup("#" + id);
+    }
+
+    private static TextField input(Stage s, String id) {
+        return (TextField) s.getScene().lookup("#" + id);
+    }
+
+    private static String error(Stage s) {
+        return ((Label) s.getScene().lookup("#login-error")).getText();
+    }
+
+    private static void join(Stage s, String port, String name) {
+        control(s, "role-student").fire();
+        input(s, "student-name").setText(name);
+        input(s, "teacher-ip").setText("127.0.0.1");
+        input(s, "join-port").setText(port);
+        control(s, "session-submit").fire();
+        assertTrue(control(s, "session-submit").isDisabled());
+    }
+
+    @Test void setupPreservesValuesAndRejectsInvalidInputsAndBusyPort() throws Exception {
+        try (var busy = new java.net.ServerSocket(0)) {
+            fx(() -> {
+                Stage s = login();
+                try {
+                    assertEquals("5000", input(s, "host-port").getText());
+                    for (String port : List.of("x", "1024", "65536", "")) {
+                        input(s, "host-port").setText(port);
+                        control(s, "session-submit").fire();
+                        assertTrue(error(s).contains("1025"));
+                    }
+                    String port = Integer.toString(busy.getLocalPort());
+                    input(s, "host-port").setText(port);
+                    control(s, "session-submit").fire();
+                    assertTrue(error(s).contains("in use"));
+                    control(s, "role-student").fire();
+                    assertEquals("", input(s, "teacher-ip").getText());
+                    assertEquals("", input(s, "student-name").getText());
+                    for (String name : List.of("", " Teacher ", "TEACHER_PPT")) {
+                        input(s, "student-name").setText(name);
+                        control(s, "session-submit").fire();
+                        assertTrue(error(s).contains("name"));
+                    }
+                    input(s, "student-name").setText("Riya");
+                    control(s, "session-submit").fire();
+                    assertTrue(error(s).contains("IP"));
+                    control(s, "theme-switch").fire();
+                    control(s, "role-teacher").fire();
+                    assertEquals(port, input(s, "host-port").getText());
+                    control(s, "role-student").fire();
+                    assertEquals("Riya", input(s, "student-name").getText());
+                    assertEquals("Use light mode", control(s, "theme-switch").getAccessibleText());
+                } finally { s.close(); }
+            });
+        }
+    }
+
+    @Test void failedJoinCanRetryAndTwoStudentsFollowLeaveAndRejoin() throws Exception {
+        String port;
+        try (var free = new java.net.ServerSocket(0)) { port = Integer.toString(free.getLocalPort()); }
+        Stage[] windows = new Stage[3];
+        try {
+            fx(() -> join(windows[1] = login(), port, "Riya"));
+            Stage first = windows[1];
+            await(() -> !error(first).isBlank());
+            fx(() -> {
+                assertFalse(control(first, "session-submit").isDisabled());
+                assertEquals(port, input(first, "join-port").getText());
+                assertEquals("127.0.0.1", input(first, "teacher-ip").getText());
+                assertEquals("Riya", input(first, "student-name").getText());
+                Stage host = windows[0] = login();
+                input(host, "host-port").setText(port);
+                control(host, "theme-switch").fire();
+                control(host, "session-submit").fire();
+                assertEquals("Use light mode", control(host, "theme-switch").getAccessibleText());
+                assertTrue(((Label)host.getScene().lookup("#session-address")).getText().endsWith(port));
+                Node roster = host.getScene().lookup("#student-roster");
+                assertFalse(roster.isManaged());
+                control(host, "student-count").fire();
+                assertTrue(roster.isVisible() && roster.isManaged());
+                control(host, "roster-close").fire();
+                assertFalse(roster.isManaged());
+                control(host, "student-count").fire();
+                control(first, "session-submit").fire();
+                join(windows[2] = login(), port, "Akash");
+            });
+            Stage host = windows[0], second = windows[2];
+            await(() -> "2".equals(control(host, "student-count").getText())
+                    && control(first, "leave-session") != null && control(second, "leave-session") != null);
+            fx(() -> {
+                var names = (ListView<?>)host.getScene().lookup("#student-roster .list-view");
+                assertTrue(names.getItems().containsAll(List.of("Riya", "Akash")));
+                assertNull(control(first, "end-session"));
+                assertNull(control(second, "lock-tabs"));
+                control(first, "module-3").fire();
+                control(host, "lock-tabs").fire();
+                control(host, "module-1").fire();
+            });
+            await(() -> follows(first, 1) && follows(second, 1));
+            fx(() -> {
+                control(first, "module-3").fire();
+                assertTrue(follows(first, 1));
+                zoom(first, "in").fire();
+                assertEquals("110%", zoom(first, "reset").getText());
+                assertEquals("100%", zoom(second, "reset").getText());
+                control(first, "theme-switch").fire();
+                assertEquals("Use dark mode", control(second, "theme-switch").getAccessibleText());
+                control(first, "leave-session").fire();
+            });
+            await(() -> "1".equals(control(host, "student-count").getText()));
+            fx(() -> {
+                assertFalse(first.isShowing());
+                control(host, "module-2").fire();
+                join(windows[1] = login(), port, "Riya");
+            });
+            Stage rejoined = windows[1];
+            await(() -> "2".equals(control(host, "student-count").getText())
+                    && follows(second, 2) && follows(rejoined, 2));
+            fx(() -> control(host, "lock-tabs").fire());
+            await(() -> !control(second, "module-3").isDisabled() && !control(rejoined, "module-0").isDisabled());
+            fx(() -> {
+                control(second, "module-3").fire();
+                assertTrue(((ToggleButton)control(second, "module-3")).isSelected());
+                assertTrue(((ToggleButton)control(rejoined, "module-2")).isSelected());
+                control(second, "leave-session").fire();
+                control(rejoined, "leave-session").fire();
+            });
+            await(() -> "0".equals(control(host, "student-count").getText()));
+            fx(() -> {
+                control(host, "end-session").fire();
+                assertFalse(host.isShowing());
+            });
+            try (var available = new java.net.ServerSocket(Integer.parseInt(port))) {
+                assertTrue(available.isBound());
+            }
+        } finally {
+            fx(() -> { for (int i = 2; i >= 0; i--) if (windows[i] != null) windows[i].close(); });
+        }
+    }
+
+    private static boolean follows(Stage s, int index) {
+        Node lock = s.getScene().lookup("#lock-notice");
+        return lock != null && lock.isVisible()
+                && ((ToggleButton)control(s, "module-" + index)).isSelected()
+                && control(s, "module-0").isDisabled()
+                && ((TabPane)s.getScene().lookup(".modules")).getSelectionModel().getSelectedIndex() == index;
+    }
+
+    @Test void keyboardAndCompactLayoutsKeepSessionControlsReachable() throws Exception {
+        fx(() -> {
+            Stage s = login();
+            try {
+                for (int width : List.of(640, 990, 1366)) {
+                    var root = s.getScene().getRoot();
+                    root.resize(width, width == 1366 ? 768 : 540);
+                    render(s);
+                    Node card = root.lookup(".session-card");
+                    Node theme = control(s, "theme-switch");
+                    assertFalse(theme.getBoundsInParent().intersects(card.localToParent(card.getLayoutBounds())));
+                    assertTrue(card.localToParent(card.getLayoutBounds()).getMaxX() <= width);
+                    assertTrue(card.localToParent(card.getLayoutBounds()).getMaxY() <= root.getLayoutBounds().getHeight());
+                }
+                TextField port = input(s, "host-port");
+                port.setText("1");
+                port.requestFocus();
+                port.fireEvent(new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED,
+                        "", "", javafx.scene.input.KeyCode.ENTER, false, false, false, false));
+                assertTrue(error(s).contains("1025"));
+                assertSame(port, s.getScene().getFocusOwner());
+                port.fireEvent(new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED,
+                        "", "", javafx.scene.input.KeyCode.TAB, false, false, false, false));
+                assertSame(control(s, "session-submit"), s.getScene().getFocusOwner());
+                new TeacherUI(s, null).show();
+                control(s, "student-count").fire();
+                control(s, "module-1").fire();
+                var root = s.getScene().getRoot();
+                root.resize(900, 540);
+                render(s);
+                Node slides = ((TabPane)root.lookup(".modules")).getTabs().get(1).getContent();
+                for (Node b : slides.lookupAll(".ppt-controls .button")) {
+                    assertTrue(b.getLayoutBounds().getWidth() >= Math.floor(b.prefWidth(-1)),
+                            () -> ((Button)b).getText() + " is clipped");
+                }
+                assertTrue(root.lookup("#student-roster").getBoundsInParent().getMaxX() <= 900);
+                for (int i = 0; i < 4; i++) {
+                    control(s, "module-" + i).fire();
+                    assertEquals(i, ((TabPane)root.lookup(".modules")).getSelectionModel().getSelectedIndex());
+                }
+            } finally { s.close(); }
+        });
+    }
+
     @Test void independentZoomOnEveryTabForBothRoles() throws Exception {
         for (boolean teacher : List.of(true, false)) {
             fx(() -> {
@@ -197,7 +398,7 @@ class ClassroomUiIT {
                 }
             });
             await(() -> stages[1].getTitle() != null && stages[1].getTitle().contains("Student")
-                    && ((ListView<?>)stages[0].getScene().lookup(".left-panel .list-view")).getItems().contains("Student"));
+                    && ((ListView<?>)stages[0].getScene().lookup("#student-roster .list-view")).getItems().contains("Student"));
         } finally {
             fx(() -> {
                 if (stages[1] != null) stages[1].close();

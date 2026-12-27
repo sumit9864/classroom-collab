@@ -8,7 +8,9 @@ import javafx.scene.input.MouseButton;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
-import javafx.scene.shape.Rectangle;
+import javafx.scene.shape.Circle;
+import javafx.scene.layout.StackPane;
+import javafx.scene.shape.ArcType;
 
 import java.util.function.Consumer;
 
@@ -16,7 +18,8 @@ import java.util.function.Consumer;
 final class InkPalette extends MenuButton {
     private static final int CELL = 22, COLS = 13, ROWS = 10;
     private final Canvas grid = new Canvas(COLS * CELL, ROWS * CELL);
-    private final Rectangle chip = new Rectangle(26, 16, Color.BLACK);
+    private final Circle chip = new Circle(10, Color.BLACK);
+    private final StackPane custom = new StackPane(chip, Glyph.CHECK.view(14));
     private final TextField hex = new TextField();
     private final Consumer<Color> onPick;
     private int selected = 0, hover = -1;
@@ -24,12 +27,17 @@ final class InkPalette extends MenuButton {
     InkPalette(Consumer<Color> onPick) {
         this.onPick = onPick;
         setId("ink-palette");
-        chip.setStroke(Color.rgb(128, 128, 128, 0.65));
-        chip.setArcWidth(4);
-        chip.setArcHeight(4);
-        setGraphic(chip);
-        setTooltip(new Tooltip("Stroke and text color"));
-        setAccessibleText("Choose ink color");
+        Canvas spectrum = new Canvas(20, 20);
+        var g = spectrum.getGraphicsContext2D();
+        for (int i = 0; i < 36; i++) {
+            g.setFill(Color.hsb(i * 10, .95, .97));
+            g.fillArc(0, 0, 20, 20, i * 10, 12, ArcType.ROUND);
+        }
+        g.setFill(Color.WHITE);
+        g.fillOval(6.5, 6.5, 7, 7);
+        setGraphic(new StackPane(spectrum, custom));
+        setTooltip(new Tooltip("More colors and custom hex"));
+        setAccessibleText("More ink colors");
         grid.setId("ink-grid");
         grid.setFocusTraversable(true);
         grid.setAccessibleText("Ink colors. Choose with arrow keys and Enter");
@@ -73,7 +81,17 @@ final class InkPalette extends MenuButton {
             hex.setText(toHex((Color) chip.getFill()));
             paint();
         });
-        setOnShown(e -> grid.requestFocus());
+        setOnShown(e -> {
+            var popup = getItems().get(0).getParentPopup();
+            var window = getScene().getWindow();
+            var bounds = localToScreen(getBoundsInLocal());
+            if (popup != null && bounds != null) {
+                double top = window.getY() + 5;
+                double bottom = window.getY() + window.getHeight() - popup.getHeight() - 5;
+                popup.setY(Math.max(top, Math.min(bottom, bounds.getCenterY() - popup.getHeight()/2)));
+            }
+            grid.requestFocus();
+        });
     }
 
     private static int cell(double x, double y) {
@@ -93,7 +111,14 @@ final class InkPalette extends MenuButton {
         return "#" + c.toString().substring(2, 8).toUpperCase(java.util.Locale.ROOT);
     }
 
-    private void choose(Color color) {
+    void markCustom(boolean selected, Color ink) {
+        custom.setVisible(selected);
+        custom.setStyle("-cc-glyph: " + (ink.getBrightness() > .78 && ink.getGreen() > .55 ? "black" : "white") + ";");
+        setAccessibleText(selected ? "Custom ink " + toHex(ink) + ". More colors" : "More ink colors");
+        setTooltip(new Tooltip("More colors · " + toHex(ink)));
+    }
+
+    void choose(Color color) {
         selected = -1;
         for (int i = 0; i < COLS * ROWS; i++) {
             if (toHex(colorAt(i)).equals(toHex(color))) { selected = i; break; }

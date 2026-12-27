@@ -4,6 +4,10 @@ A LAN-based real-time classroom collaboration desktop app where a teacher hosts 
 
 ---
 
+## v6 · Session setup and shared workspace
+
+Phase 1 of the [redesign plan](docs/APPROVED_DESIGN_AND_PLAN.md) covers the Teacher and Student forms and the controls around all four modules. The [screen designs](docs/Classroom-Collab-Updated.pdf) show the full target application. The [roadmap](docs/Classroom-Collab-Roadmap.pdf) schedules changes inside each module. Whiteboard tools are next in v7.
+
 ## Features
 
 - **Session Join & Authentication** — Students connect using the teacher's local IP address and a display name. An authentication handshake confirms the connection before any content is shared.
@@ -12,7 +16,7 @@ A LAN-based real-time classroom collaboration desktop app where a teacher hosts 
 - **PowerPoint Slide Sharing** — Teacher loads a `.pptx` file which is rendered server-side and broadcast to all students as high-resolution slide images. Supports forward/backward navigation and per-slide annotations that persist when switching slides.
 - **PPT Export with Markings** — Teacher can export the annotated presentation as a new `.pptx` file with all whiteboard drawings baked in as native PowerPoint shapes.
 - **Real-Time Code Sharing** — A shared code editor panel where the teacher can type and broadcast code snippets live to all students.
-- **File Sharing** — Teacher can select and send one or more files of any type to all connected students simultaneously. Students can save files individually or download everything as a ZIP archive.
+- **Files** — Teacher can select and send one or more files of any type to all connected students simultaneously. Students can save files individually or download everything as a ZIP archive.
 - **Zoom on every tab** — Teachers and students can adjust each tab independently. The zoom controls stay at the bottom of the window.
 - **Live Student List** — The teacher sees a live roster of all connected students, updated automatically as students join or leave.
 - **Light / Dark Theme** — Toggle between a light and dark UI theme at any time during the session.
@@ -93,6 +97,14 @@ You can also launch the packaged JAR after building it. Maven bundles JavaFX for
 java -jar target/classroom-collab-1.0-SNAPSHOT.jar
 ```
 
+### Session controls
+
+- The sun or moon changes the appearance of the current window, including the setup screen. Each user keeps their own theme. The interface uses bundled [DM Sans](src/main/resources/fonts/dm-sans-LICENSE.txt).
+- In narrow windows, the introduction gives way to the form. In class, hover over a module icon for its name. Use Tab to move between controls and Enter to submit the form.
+- Select the student count between **Live** and **End session** to open the roster on the right. Select the count again or use the close button to reclaim that space.
+- **Lock tabs** brings students to your current module, including students who join later. **Unlock tabs** allows independent navigation. Students can always change their own theme and zoom.
+- **Leave** disconnects one student. **End session** closes the teacher window and ends the class for everyone. Save received files and export marked slides before ending the class.
+
 ### Ink colors and code font
 
 - Open **Color** on the teacher toolbar to choose among 130 swatches. Use the first column for black, grays and white. For a custom color, enter a six-digit value such as `#3355FF` in **Hex** and press Enter or click **Apply**. The choice applies to new ink, shapes and text on the whiteboard and slides.
@@ -109,7 +121,7 @@ java -jar target/classroom-collab-1.0-SNAPSHOT.jar
 
 ### Presenting slides
 
-Open a .pptx file in **PPT Sharing**. The app shows the first slide as soon as it is ready and prepares the next one in the background. It caches up to five rendered slides. Use the arrows or Page Up and Page Down to move between slides. Home and End jump to the first and last slide. While editing text these keys control the caret.
+Open a .pptx file in **Slides**. The app shows the first slide as soon as it is ready and prepares the next one in the background. It caches up to five rendered slides. Use the arrows or Page Up and Page Down to move between slides. Home and End jump to the first and last slide. While editing text these keys control the caret.
 
 ### Drawing and undo
 
@@ -121,30 +133,30 @@ Open a .pptx file in **PPT Sharing**. The app shows the first slide as soon as i
 
 ### Zoom and canvas size
 
-Choose a tab and click **Zoom −** or **Zoom +** at the bottom of the window. Each click changes the view by 10 percentage points, from 50% to 300%. Click the percentage to return to 100%. Each tab remembers your setting for the session, even when the teacher locks tab selection.
+Choose a tab and click **−** or **+** at the bottom of the window. Each click changes the view by 10 percentage points, from 50% to 300%. Click the percentage to return to 100%. Each tab remembers your setting for the session, even when the teacher locks tab selection.
 
 - **Whiteboard** scales the drawing area. Changing the canvas dimensions can temporarily hide markings outside the new edges. Expanding the canvas shows them again.
-- **PPT Sharing** fits the slide at 100%. The slide and all its markings zoom together. Zooming or resizing the window leaves the drawing coordinates and exported positions unchanged. The canvas-size selector applies only to the whiteboard.
-- **Code Sharing** scales text and line numbers together. Copying or sharing code preserves the text.
-- **File Sharing** scales the file list, progress indicators and controls. File contents stay unchanged.
+- **Slides** fits the slide at 100%. The slide and all its markings zoom together. Zooming or resizing the window leaves the drawing coordinates and exported positions unchanged. The canvas-size selector applies only to the whiteboard.
+- **Code** scales text and line numbers together. Copying or sharing code preserves the text.
+- **Files** scales the file list, progress indicators and controls. File contents stay unchanged.
 
 ### Teacher (Host a Session)
 
 1. Launch the application.
-2. Select **Teacher — Host a Session** on the login screen.
+2. Select **Teacher** on the login screen.
 3. Enter a port number (default: **5000**). The port must be unused and open on your firewall.
-4. Click **Start Session**.
-5. Share your local IP address (shown via `ipconfig` / `ifconfig`) with students.
+4. Click **Start session**.
+5. Share the address and port in the lower left corner. If you have multiple adapters or a VPN, confirm the address for the classroom network with `ipconfig` on Windows or `ip addr` on Linux.
 
 ### Student (Join a Session)
 
 1. Launch the application on the student's machine.
-2. Select **Student — Join a Session** on the login screen.
+2. Select **Student** on the login screen.
 3. Enter:
    - **Teacher's IP Address** — the local IP of the teacher's machine (e.g. `192.168.1.5`)
    - **Port** — must match the port the teacher started on (default: **5000**)
    - **Your Name** — a display name visible to the teacher. The names `Teacher` and `Teacher_PPT` are reserved and cannot be used.
-4. Click **Connect to Classroom**.
+4. Click **Join session**. If joining fails, correct the connection details and try again. The form keeps your entries.
 
 ---
 
@@ -164,6 +176,9 @@ src/main/java/com/classroom/
 │
 ├── ui/                         All JavaFX user interface classes
 │   ├── LoginScreen.java        Role selection and connection screen
+│   ├── AppTheme.java           Shared appearance controls and per-window themes
+│   ├── Glyph.java              Vector icons
+│   ├── Workspace.java          Role-based navigation, roster, address and zoom
 │   ├── TeacherUI.java          Full teacher interface (whiteboard, PPT, code, files)
 │   ├── StudentUI.java          Full student interface (view-only + file saving)
 │   ├── InkPalette.java         Grid and custom color entry
