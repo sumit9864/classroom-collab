@@ -8,7 +8,6 @@ import com.classroom.model.ShapeData;
 import com.classroom.model.SlideData;
 import com.classroom.model.StrokeData;
 import com.classroom.server.TeacherServer;
-import com.classroom.ui.WhiteboardPane.DrawMode;
 import com.classroom.util.PptService;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
@@ -57,8 +56,6 @@ public class TeacherUI {
     private Button     nextSlideBtn;
 
     // Toolbars (shown/hidden on tab switch)
-    private HBox toolbar;
-    private HBox shapeToolbar;
 
     private TabPane tabPane;
     private Tab     whiteboardTab;
@@ -167,147 +164,6 @@ public class TeacherUI {
         whiteboardPane.setCanvasSize(1280, 720);
         pptWhiteboardPane.setCanvasSize(1280, 720);
         pptWhiteboardPane.setDisable(true); // no annotations until a slide is loaded
-
-        // ── MAIN TOOLBAR ───────────────────────────────────────────────────
-        InkPalette colorPicker = new InkPalette(color -> {
-            whiteboardPane.setCurrentColor(color);
-            pptWhiteboardPane.setCurrentColor(color);
-        });
-
-        Slider widthSlider = new Slider(1, 12, WhiteboardPane.DEFAULT_STROKE_WIDTH);
-        widthSlider.setShowTickLabels(true);
-        widthSlider.setMajorTickUnit(4);
-        widthSlider.setPrefWidth(90);
-        widthSlider.valueProperty().addListener((obs, o, n) -> {
-            whiteboardPane.setStrokeWidth(n.doubleValue());
-            pptWhiteboardPane.setStrokeWidth(n.doubleValue());
-        });
-
-        ComboBox<String> sizeCombo = new ComboBox<>();
-        sizeCombo.getItems().addAll("800x500 (Small)", "1024x768 (Medium)", "1280x720 (Large)", "1920x1080 (HD)");
-        sizeCombo.setValue("1280x720 (Large)");
-        sizeCombo.setOnAction(e -> {
-            String val = sizeCombo.getValue();
-            double w = 800, h = 500;
-            if (val.contains("1024x768"))  { w = 1024; h = 768; }
-            else if (val.contains("1280x720"))  { w = 1280; h = 720; }
-            else if (val.contains("1920x1080")) { w = 1920; h = 1080; }
-            whiteboardPane.setCanvasSize(w, h);
-            if (server != null) {
-                server.broadcast(new Message(MessageType.CANVAS_RESIZE, new double[]{w, h}, "Teacher"));
-            }
-        });
-
-        ToggleGroup modeGroup = new ToggleGroup();
-        RadioButton whiteboardMode = new RadioButton("Whiteboard");
-        whiteboardMode.setToggleGroup(modeGroup);
-        whiteboardMode.setSelected(true);
-        RadioButton annotateMode = new RadioButton("Annotate");
-        annotateMode.setToggleGroup(modeGroup);
-        modeGroup.selectedToggleProperty().addListener((obs, oldT, newT) -> {
-            whiteboardPane.setAnnotationMode(annotateMode.isSelected());
-            pptWhiteboardPane.setAnnotationMode(annotateMode.isSelected());
-        });
-
-        Button undoBtn = new Button("Undo");
-        undoBtn.setOnAction(e -> {
-            WhiteboardPane pane = getActivePane();
-            if (pane == null) return;
-            WhiteboardPane.FullState afterUndo = pane.undo();
-            // Only broadcast if there was actually something to undo.
-            // Payload is the full post-undo board state so students can apply it
-            // directly via applyFullState() — no local history replay on student side.
-            if (afterUndo != null && server != null) {
-                server.broadcast(new Message(MessageType.UNDO, afterUndo, getActiveSender()));
-            }
-        });
-        Button redoBtn = new Button("Redo");
-        redoBtn.setOnAction(e -> {
-            WhiteboardPane pane = getActivePane();
-            if (pane == null) return;
-            WhiteboardPane.FullState afterRedo = pane.redo();
-            if (afterRedo != null && server != null) {
-                server.broadcast(new Message(MessageType.REDO, afterRedo, getActiveSender()));
-            }
-        });
-        Button clearBoard = new Button("Clear Board");
-        clearBoard.getStyleClass().add("btn-subtle");
-        clearBoard.setOnAction(e -> {
-            WhiteboardPane pane = getActivePane();
-            if (pane == null) return;
-            pane.clearWhiteboard();
-            if (server != null) server.broadcast(new Message(MessageType.WHITEBOARD_CLEAR, null, getActiveSender()));
-        });
-        Button clearAnnotations = new Button("Clear Annotations");
-        clearAnnotations.getStyleClass().add("btn-subtle");
-        clearAnnotations.setOnAction(e -> {
-            WhiteboardPane pane = getActivePane();
-            if (pane == null) return;
-            pane.clearAnnotations();
-            if (server != null) server.broadcast(new Message(MessageType.ANNOTATION_CLEAR, null, getActiveSender()));
-        });
-        Label sizeLbl  = new Label("Canvas:"); sizeLbl.getStyleClass().add("lbl-section");
-        Label colorLbl = new Label("Color:");  colorLbl.getStyleClass().add("lbl-section");
-        Label widthLbl = new Label();
-        widthLbl.getStyleClass().add("lbl-section");
-        widthLbl.textProperty().bind(widthSlider.valueProperty().asString("Width: %.1f"));
-        Label modeLbl  = new Label("Mode:");   modeLbl.getStyleClass().add("lbl-section");
-
-        sizeCombo.setTooltip(new Tooltip("Whiteboard dimensions. Slides use their own aspect ratio."));
-        this.toolbar = new HBox(8,
-                sizeLbl, sizeCombo,
-                new Separator(javafx.geometry.Orientation.VERTICAL),
-                colorLbl, colorPicker,
-                widthLbl, widthSlider,
-                new Separator(javafx.geometry.Orientation.VERTICAL),
-                modeLbl, whiteboardMode, annotateMode);
-        toolbar.setAlignment(Pos.CENTER_LEFT);
-        toolbar.getStyleClass().add("toolbar-main");
-
-        // ── SHAPE TOOLS ────────────────────────────────────────────────────
-        ToggleGroup shapeGroup = new ToggleGroup();
-        ToggleButton freehandTb = shapeTool("Freehand",      shapeGroup);
-        ToggleButton eraserTb   = shapeTool("Eraser",        shapeGroup);
-        ToggleButton rectTb     = shapeTool("Rectangle",     shapeGroup);
-        ToggleButton ellipseTb  = shapeTool("Ellipse",       shapeGroup);
-        ToggleButton lineTb     = shapeTool("Line",          shapeGroup);
-        ToggleButton arrowTb    = shapeTool("Arrow",         shapeGroup);
-        ToggleButton textTb     = shapeTool("Text Box",      shapeGroup);
-        ToggleButton selectTb   = shapeTool("Select/Resize", shapeGroup);
-        textTb.setTooltip(new Tooltip("Click or drag to type. Enter adds a line. Ctrl+Enter saves. Esc cancels."));
-        selectTb.setTooltip(new Tooltip("Click to select the inner object. Alt-click cycles overlaps. Double-click to edit text."));
-        freehandTb.setSelected(true);
-
-        shapeGroup.selectedToggleProperty().addListener((obs, old, newT) -> {
-            if (newT == null) { freehandTb.setSelected(true); return; }
-            DrawMode m = DrawMode.FREEHAND;
-            if      (newT == freehandTb) m = DrawMode.FREEHAND;
-            else if (newT == eraserTb)   m = DrawMode.ERASER;
-            else if (newT == rectTb)     m = DrawMode.SHAPE_RECT;
-            else if (newT == ellipseTb)  m = DrawMode.SHAPE_ELLIPSE;
-            else if (newT == lineTb)     m = DrawMode.SHAPE_LINE;
-            else if (newT == arrowTb)    m = DrawMode.SHAPE_ARROW;
-            else if (newT == textTb)     m = DrawMode.SHAPE_TEXT;
-            else if (newT == selectTb)   m = DrawMode.SELECT;
-            whiteboardPane.setDrawMode(m);
-            pptWhiteboardPane.setDrawMode(m);
-        });
-
-        Button deleteShapeBtn = new Button("Delete Shape");
-        deleteShapeBtn.getStyleClass().add("btn-danger");
-        deleteShapeBtn.setOnAction(e -> {
-            WhiteboardPane pane = getActivePane();
-            if (pane != null) pane.deleteSelectedShape();
-        });
-
-        Label drawLbl = new Label("Draw:"); drawLbl.getStyleClass().add("lbl-section");
-        this.shapeToolbar = new HBox(6,
-                drawLbl,
-                freehandTb, eraserTb, rectTb, ellipseTb, lineTb, arrowTb, textTb, selectTb,
-                new Separator(javafx.geometry.Orientation.VERTICAL),
-                deleteShapeBtn);
-        shapeToolbar.setAlignment(Pos.CENTER_LEFT);
-        shapeToolbar.getStyleClass().add("toolbar-shape");
 
         // ── TAB 1: WHITEBOARD ──────────────────────────────────────────────
         ZoomView boardView = new ZoomView(whiteboardPane, false);
@@ -430,26 +286,21 @@ public class TeacherUI {
         zoom.registerCode(codeTab, codeEditor, lineNumbers);
         zoom.register(fileTab, fileView::setZoom);
 
+        DrawingTools drawing = new DrawingTools(whiteboardPane, pptWhiteboardPane, this::edit, (w, h) -> {
+            whiteboardPane.setCanvasSize(w, h);
+            if (server != null) server.broadcast(new Message(MessageType.CANVAS_RESIZE, new double[]{w, h}, "Teacher"));
+        });
         tabPane.getSelectionModel().selectedItemProperty().addListener((obs, oldTab, newTab) -> {
             whiteboardPane.finishText(true);
             pptWhiteboardPane.finishText(true);
-            sizeCombo.setDisable(newTab == pptTab);
-            boolean drawVisible = (newTab != codeTab && newTab != fileTab);
-            toolbar.setVisible(drawVisible);     toolbar.setManaged(drawVisible);
-            shapeToolbar.setVisible(drawVisible); shapeToolbar.setManaged(drawVisible);
-            
+            drawing.showFor(getActivePane());
+
             if (syncTabsBtn.isSelected() && server != null) {
                 server.broadcast(new Message(MessageType.TAB_SWITCH, tabPane.getSelectionModel().getSelectedIndex(), "Teacher"));
             }
         });
-        toolbar.setVisible(true);     toolbar.setManaged(true);
-        shapeToolbar.setVisible(true); shapeToolbar.setManaged(true);
-
-        HBox editButtons = new HBox(6, undoBtn, redoBtn, clearBoard, clearAnnotations);
-        editButtons.managedProperty().bind(toolbar.visibleProperty());
-        editButtons.visibleProperty().bind(toolbar.visibleProperty());
         workspace = new Workspace(tabPane, zoom, theme, true, sessionAddress());
-        workspace.teacher(stage, syncTabsBtn, studentListView, toolbar, shapeToolbar, editButtons);
+        workspace.teacher(stage, syncTabsBtn, studentListView, drawing);
 
         // ── PPT SERVICE ────────────────────────────────────────────────────
         pptService = new PptService();
@@ -796,10 +647,33 @@ public class TeacherUI {
         return String.format("%.2f GB", bytes / (1024.0 * 1024 * 1024));
     }
 
-    private ToggleButton shapeTool(String text, ToggleGroup group) {
-        ToggleButton tb = new ToggleButton(text);
-        tb.setToggleGroup(group);
-        return tb;
+    private void edit(DrawingTools.Edit command) {
+        WhiteboardPane pane = getActivePane();
+        if (pane == null) return;
+        MessageType type;
+        WhiteboardPane.FullState result = null;
+        switch (command) {
+            case UNDO -> {
+                result = pane.undo();
+                if (result == null) return;
+                type = MessageType.UNDO;
+            }
+            case REDO -> {
+                result = pane.redo();
+                if (result == null) return;
+                type = MessageType.REDO;
+            }
+            case CLEAR_BOARD -> {
+                pane.clearWhiteboard();
+                type = MessageType.WHITEBOARD_CLEAR;
+            }
+            case CLEAR_ANNOTATIONS -> {
+                pane.clearAnnotations();
+                type = MessageType.ANNOTATION_CLEAR;
+            }
+            default -> throw new IllegalArgumentException("Unknown edit " + command);
+        }
+        if (server != null) server.broadcast(new Message(type, result, getActiveSender()));
     }
 
     private void saveSlideMarkings(int idx) {

@@ -20,7 +20,6 @@ final class Workspace extends BorderPane {
     private final ToggleButton[] navigation = new ToggleButton[NAMES.length];
     private final Label lockNotice = new Label("Tabs locked by teacher", Glyph.LOCK.view(16));
     private final HBox actions;
-    private final VBox top;
     private final HBox footer;
     private final TabPane tabs;
     private final AppTheme theme;
@@ -71,7 +70,7 @@ final class Workspace extends BorderPane {
         actions.setId("session-actions");
         HBox header = new HBox(11, brand, modules, lockNotice, gap(), actions);
         header.setAlignment(Pos.CENTER_LEFT);
-        top = new VBox(9, header);
+        VBox top = new VBox(header);
         top.getStyleClass().add("workspace-header");
         setTop(top);
 
@@ -93,7 +92,7 @@ final class Workspace extends BorderPane {
     }
 
     void teacher(Stage stage, ToggleButton lock, ListView<String> students,
-                 HBox settings, HBox drawing, HBox edits) {
+                 DrawingTools drawing) {
         ToggleButton count = new ToggleButton("", Glyph.USERS.view(20));
         count.setId("student-count");
         count.setAccessibleText("Connected students");
@@ -128,9 +127,9 @@ final class Workspace extends BorderPane {
         showWhen(roster, count.selectedProperty());
         BorderPane.setMargin(roster, new javafx.geometry.Insets(0, 0, 0, 12));
         setRight(roster);
-        top.getChildren().addAll(settings, drawing);
-        edits.getStyleClass().add("floating");
-        footer.getChildren().addAll(1, java.util.List.of(gap(), edits));
+        setLeft(drawing.rail);
+        BorderPane.setMargin(drawing.rail, new javafx.geometry.Insets(0, 14, 0, 0));
+        footer.getChildren().addAll(1, java.util.List.of(gap(), drawing.bar));
     }
 
     void student(Stage stage, String name) {

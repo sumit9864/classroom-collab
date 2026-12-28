@@ -157,12 +157,6 @@
 .workspace .modules > .tab-header-area, .workspace .modules > .tab-header-area > .headers-region > .tab {
     -fx-padding: 0; -fx-border-width: 0; -fx-max-height: 0; -fx-pref-height: 0; -fx-opacity: 0;
 }
-.workspace .toolbar-main, .workspace .toolbar-shape {
-    -fx-background-color: -cc-card; -fx-border-color: -cc-border; -fx-border-width: 1;
-    -fx-background-radius: 10; -fx-border-radius: 10; -fx-padding: 5 9;
-}
-.workspace .toolbar-shape .toggle-button, .workspace .toolbar-shape .button { -fx-padding: 6 9; }
-.workspace .toolbar-main .lbl-section { -fx-text-fill: -cc-muted; }
 .workspace .code-panel, .workspace .code-text, .workspace .code-text .content {
     -fx-control-inner-background: -cc-card; -fx-text-fill: -cc-ink; -fx-background-color: -cc-card;
     -fx-border-width: 0; -fx-background-insets: 0; -fx-background-radius: 0; -fx-padding: 0;
@@ -174,3 +168,83 @@
 .workspace .ppt-controls { -fx-padding: 7 10; -fx-spacing: 8; }
 .workspace .ppt-controls .button { -fx-padding: 7 10; -fx-font-size: 13; }
 .workspace .toolbar-main .slider .axis { -fx-tick-label-fill: -cc-muted; }
+
+/* Teacher drawing controls stay outside the drawable bounds. */
+.workspace .tools, .workspace .swatches { -fx-padding: 6; -fx-spacing: 4; }
+.workspace .tools .toggle-button, .workspace .tools .button {
+    -fx-min-width: 39; -fx-pref-width: 39; -fx-min-height: 39; -fx-pref-height: 39; -fx-padding: 0;
+}
+.workspace .tools .toggle-button:selected {
+    -fx-background-color: #2255ea; -cc-glyph: white;
+}
+.workspace .tools .toggle-button:selected:focused {
+    -fx-border-color: #c0d5ff; -fx-border-insets: 2; -fx-border-radius: 7;
+}
+.workspace .tools #delete-shape { -cc-glyph: -cc-alert; }
+.workspace .tools #delete-shape:disabled { -cc-glyph: -cc-muted; -fx-opacity: .55; }
+.workspace .tools #delete-shape:hover { -fx-background-color: -cc-alert-bg; }
+.workspace .rail-rule { -fx-background-color: -cc-border; -fx-pref-height: 1; -fx-max-width: 30; }
+.workspace .tools .rail-rule { -fx-padding: 0; -fx-background-insets: 3 0; -fx-pref-height: 7; }
+.workspace .swatches { -fx-spacing: 3; -fx-padding: 5; }
+.workspace .swatches .toggle-button, .workspace #ink-palette {
+    -fx-min-width: 30; -fx-pref-width: 30; -fx-min-height: 30; -fx-pref-height: 30;
+    -fx-padding: 0; -fx-background-color: transparent; -fx-background-radius: 16;
+    -fx-border-color: transparent; -fx-border-width: 1.5; -fx-border-radius: 16; -fx-cursor: hand;
+}
+.workspace .swatches .toggle-button:selected {
+    -fx-border-color: -cc-active; -fx-background-color: transparent; -cc-glyph: white;
+}
+.workspace .swatches .toggle-button:hover, .workspace #ink-palette:hover { -fx-background-color: -cc-hover; }
+.workspace .swatches .toggle-button:focused, .workspace #ink-palette:focused { -fx-border-color: -cc-active; }
+.workspace .swatches .glyph { -fx-stroke-width: 2.9; }
+.workspace #ink-palette > .label { -fx-padding: 0; -fx-alignment: center; -fx-graphic-text-gap: 0; }
+.workspace #ink-palette > .arrow-button, .workspace #ink-palette > .arrow-button > .arrow {
+    -fx-padding: 0; -fx-background-color: transparent; 
+}
+.workspace .drawing-controls { -fx-padding: 6 8; }
+.workspace .drawing-controls .button { -fx-padding: 6 8; }
+.workspace .drawing-controls .button:disabled { -fx-opacity: .38; }
+.workspace .layers { -fx-padding: 3; -fx-background-color: -cc-quiet; -fx-background-radius: 10; }
+.workspace .layers .toggle-button {
+    -fx-padding: 4 14; -fx-min-height: 30; -fx-font-size: 13; -fx-text-fill: -cc-muted;
+    -fx-background-radius: 7; -fx-border-radius: 7;
+}
+.workspace .layers .toggle-button:selected {
+    -fx-background-color: -cc-card; -fx-border-color: -cc-border; -fx-text-fill: -cc-active;
+}
+.workspace .layers .toggle-button:selected:focused { -fx-border-color: -cc-active; }
+.workspace .drawing-controls .menu-button, .workspace #board-size {
+    -fx-background-color: transparent; -fx-border-color: transparent; -fx-padding: 0 4;
+    -fx-background-radius: 8; -fx-border-radius: 8; -fx-cursor: hand; -fx-min-height: 34;
+}
+.workspace .drawing-controls .menu-button:hover, .workspace #board-size:hover { -fx-background-color: -cc-hover; }
+.workspace .drawing-controls .menu-button:focused, .workspace #board-size:focused { -fx-border-color: -cc-active; }
+.workspace .drawing-controls .menu-button > .label, .workspace #board-size > .list-cell {
+    -fx-font-size: 13; -fx-font-weight: bold; -fx-text-fill: -cc-ink; -fx-padding: 3 5;
+    -fx-background-color: transparent; -fx-graphic-text-gap: 6;
+}
+.workspace #board-size { -fx-pref-width: 136; }
+.workspace .drawing-controls .arrow-button { -fx-padding: 0 5; -fx-background-color: transparent; }
+.workspace .drawing-controls .arrow {
+    -fx-shape: "M0 0 L4 4 L8 0 L8 2 L4 6 L0 2 Z"; -fx-padding: 3 4;
+    -fx-background-color: -cc-ink;
+}
+.workspace .stroke-sample { -fx-background-color: #f3f5fa; -fx-background-radius: 5; }
+.workspace .context-menu {
+    -fx-background-color: -cc-card; -fx-padding: 5; -fx-background-radius: 11;
+    -fx-border-color: -cc-border; -fx-border-radius: 11; -fx-effect: null;
+}
+.workspace .context-menu .menu-item { -fx-background-radius: 7; -fx-padding: 8 12; }
+.workspace .context-menu .menu-item:focused { -fx-background-color: -cc-hover; }
+.workspace .context-menu .custom-menu-item { -fx-padding: 2; }
+.workspace .context-menu .custom-menu-item:focused { -fx-background-color: transparent; }
+.workspace .context-menu .menu-item .label { -fx-text-fill: -cc-ink; }
+.workspace .context-menu .menu-item:focused > .label { -fx-text-fill: -cc-active; }
+.workspace .context-menu .text-field {
+    -fx-background-color: -cc-field; -fx-text-fill: -cc-ink; -fx-border-color: -cc-border;
+    -fx-border-radius: 6; -fx-background-radius: 6; -fx-padding: 6;
+}
+.workspace .context-menu .text-field:focused { -fx-border-color: -cc-active; }
+.workspace .context-menu .button { -fx-background-color: #2255ea; -fx-text-fill: white; }
+.workspace .context-menu .button:hover { -fx-background-color: #143ec9; }
+.workspace .modules .scroll-pane > .corner { -fx-background-color: -cc-surface; }
