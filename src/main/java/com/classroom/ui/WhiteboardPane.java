@@ -18,6 +18,11 @@ import javafx.scene.image.ImageView;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
+import javafx.scene.paint.Paint;
+import javafx.scene.paint.ImagePattern;
+import javafx.beans.property.ReadOnlyBooleanWrapper;
+import javafx.beans.binding.BooleanExpression;
+import javafx.collections.FXCollections;
 import javafx.scene.shape.*;
 import javafx.scene.text.Font;
 import javafx.scene.text.Text;
@@ -90,6 +95,7 @@ public class WhiteboardPane extends StackPane {
         applyFullState(saved.contents);
         history.addAll(saved.undo);
         redoStack.addAll(saved.redo);
+        updateHistoryButtons();
     }
 
     void resetSlide() {
@@ -139,7 +145,18 @@ public class WhiteboardPane extends StackPane {
 
     // ── Selection state (teacher only) ────────────────────────────────────────
     private String               selectedShapeId = null;
-    private final List<Rectangle> handles        = new ArrayList<>();
+    private final javafx.collections.ObservableList<Rectangle> handles = FXCollections.observableArrayList();
+    private final ReadOnlyBooleanWrapper undoAvailable = new ReadOnlyBooleanWrapper();
+    private final ReadOnlyBooleanWrapper redoAvailable = new ReadOnlyBooleanWrapper();
+
+    BooleanExpression canUndo() { return undoAvailable.getReadOnlyProperty(); }
+    BooleanExpression canRedo() { return redoAvailable.getReadOnlyProperty(); }
+    BooleanExpression hasSelection() { return javafx.beans.binding.Bindings.isNotEmpty(handles); }
+
+    private void updateHistoryButtons() {
+        undoAvailable.set(!history.isEmpty());
+        redoAvailable.set(!redoStack.isEmpty());
+    }
 
     // Shape creation drag
     private double       shapeDragX, shapeDragY;
@@ -1001,6 +1018,7 @@ public class WhiteboardPane extends StackPane {
         creatingShape = false;
         history.clear();
         redoStack.clear();
+        updateHistoryButtons();
         replaceContents(state, true);
     }
 
@@ -1048,6 +1066,7 @@ public class WhiteboardPane extends StackPane {
         history.addLast(action);
         if (history.size() > UNDO_LIMIT) history.removeFirst();
         redoStack.clear();
+        updateHistoryButtons();
     }
 
     private void recordStroke(StrokeData stroke) {
@@ -1182,6 +1201,7 @@ public class WhiteboardPane extends StackPane {
         if (history.isEmpty()) return null;
         BoardAction action = history.removeLast();
         redoStack.addLast(action);
+        updateHistoryButtons();
         switch (action.type) {
             case STROKE -> {
                 liveStrokes.remove(liveStrokes.size() - 1);
@@ -1208,6 +1228,7 @@ public class WhiteboardPane extends StackPane {
         if (redoStack.isEmpty()) return null;
         BoardAction action = redoStack.removeLast();
         history.addLast(action);
+        updateHistoryButtons();
         switch (action.type) {
             case STROKE -> {
                 liveStrokes.add(action.stroke);
