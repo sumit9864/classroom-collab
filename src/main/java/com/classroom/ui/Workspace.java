@@ -130,6 +130,10 @@ final class Workspace extends BorderPane {
         setLeft(drawing.rail);
         BorderPane.setMargin(drawing.rail, new javafx.geometry.Insets(0, 14, 0, 0));
         footer.getChildren().addAll(1, java.util.List.of(gap(), drawing.bar));
+        var compact = javafx.css.PseudoClass.getPseudoClass("compact");
+        var shortWindow = javafx.css.PseudoClass.getPseudoClass("short");
+        widthProperty().addListener((o, old, w) -> pseudoClassStateChanged(compact, w.doubleValue() < 1120));
+        heightProperty().addListener((o, old, h) -> pseudoClassStateChanged(shortWindow, h.doubleValue() < 610));
     }
 
     void student(Stage stage, String name) {

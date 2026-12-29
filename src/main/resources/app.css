@@ -185,6 +185,10 @@
 .workspace .tools #delete-shape:hover { -fx-background-color: -cc-alert-bg; }
 .workspace .rail-rule { -fx-background-color: -cc-border; -fx-pref-height: 1; -fx-max-width: 30; }
 .workspace .tools .rail-rule { -fx-padding: 0; -fx-background-insets: 3 0; -fx-pref-height: 7; }
+.workspace:short .tools .toggle-button, .workspace:short .tools .button {
+    -fx-min-height: 31; -fx-pref-height: 31; -fx-min-width: 34; -fx-pref-width: 34;
+}
+.workspace:short .tools { -fx-spacing: 2; -fx-padding: 4; }
 .workspace .swatches { -fx-spacing: 3; -fx-padding: 5; }
 .workspace .swatches .toggle-button, .workspace #ink-palette {
     -fx-min-width: 30; -fx-pref-width: 30; -fx-min-height: 30; -fx-pref-height: 30;
@@ -230,6 +234,16 @@
     -fx-background-color: -cc-ink;
 }
 .workspace .stroke-sample { -fx-background-color: #f3f5fa; -fx-background-radius: 5; }
+.workspace:compact .drawing-controls { -fx-spacing: 2; -fx-padding: 5; }
+.workspace:compact .drawing-controls .button { -fx-padding: 4 5; }
+.workspace:compact .layers .toggle-button { -fx-padding: 4 7; }
+.workspace:compact .drawing-controls .menu-button, .workspace:compact #board-size { -fx-padding: 0; }
+.workspace:compact #board-size { -fx-pref-width: 119; }
+.workspace:compact #clear-menu > .label { -fx-content-display: graphic-only; }
+.workspace:compact .address-panel { -fx-padding: 12 8; }
+.workspace:compact .address-panel .label { -fx-font-size: 12; }
+.workspace:compact #zoom-in, .workspace:compact #zoom-out { -fx-padding: 5; }
+.workspace:compact #zoom-reset { -fx-padding: 4 5; }
 .workspace .context-menu {
     -fx-background-color: -cc-card; -fx-padding: 5; -fx-background-radius: 11;
     -fx-border-color: -cc-border; -fx-border-radius: 11; -fx-effect: null;
