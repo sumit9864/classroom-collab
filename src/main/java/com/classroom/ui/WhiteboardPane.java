@@ -134,6 +134,7 @@ public class WhiteboardPane extends StackPane {
     private final List<StrokeData> eraserPreview = new ArrayList<>();
     private final javafx.animation.PauseTransition trailingErase =
             new javafx.animation.PauseTransition(javafx.util.Duration.millis(16));
+    private final List<StrokeData> penPreview = new ArrayList<>();
     private InkPath previewInk = new InkPath();
     private double resolution = 1;
     private final Scale canvasTransform = new Scale(1, 1, 0, 0);
@@ -1104,6 +1105,11 @@ public class WhiteboardPane extends StackPane {
             drawStrokeOnly(delta);
             return;
         }
+        penPreview.add(delta);
+        paintProgress(delta);
+    }
+
+    private void paintProgress(StrokeData delta) {
         Path2D.Double path = new Path2D.Double();
         for (double[] p : delta.getPoints()) previewInk.append(path, p[0], p[1]);
         paintPath(progressGc, path, visibleInk(Color.web(delta.getColorHex())), delta.getStrokeWidth());
@@ -1118,6 +1124,7 @@ public class WhiteboardPane extends StackPane {
     }
 
     private void clearPenPreview() {
+        penPreview.clear();
         previewInk = new InkPath();
         progressGc.clearRect(0, 0, getCanvasW(), getCanvasH());
     }
@@ -1310,7 +1317,15 @@ public class WhiteboardPane extends StackPane {
             layer.setHeight(Math.ceil(h * resolution));
             layer.getGraphicsContext2D().setTransform(resolution, 0, 0, resolution, 0, 0);
         }
-        clearPenPreview();
+        // Reallocating a backing canvas clears the live preview. Restore it
+        // without committing a stroke or emitting any additional network events.
+        previewInk = new InkPath();
+        progressGc.clearRect(0, 0, w, h);
+        if (drawMode == DrawMode.FREEHAND && !currentPoints.isEmpty()) {
+            drawDot(progressGc, currentPoints.get(0), visibleInk(currentColor), strokeWidth);
+            paintProgress(strokeFrom(0));
+        }
+        for (var delta : penPreview) paintProgress(delta);
         redrawAll();
     }
 
