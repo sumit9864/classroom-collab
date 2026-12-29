@@ -1,6 +1,8 @@
 package com.classroom.ui;
 
 import javafx.application.Platform;
+import javafx.beans.property.ReadOnlyDoubleProperty;
+import javafx.beans.property.ReadOnlyDoubleWrapper;
 import javafx.geometry.Bounds;
 import javafx.geometry.Pos;
 import javafx.scene.Group;
@@ -14,6 +16,8 @@ import javafx.scene.transform.Scale;
 final class ZoomView extends ScrollPane {
     private final Region content;
     private final boolean fitSlide;
+    private boolean fittingBoard;
+    private final ReadOnlyDoubleWrapper fittedScale = new ReadOnlyDoubleWrapper(1);
     private final Scale fileScale = new Scale(1, 1, 0, 0);
     private final StackPane holder;
     private double focusX, focusY;
@@ -38,26 +42,52 @@ final class ZoomView extends ScrollPane {
             viewportBoundsProperty().addListener((o, old, bounds) ->
                 content.setMinWidth(Math.floor(bounds.getWidth() / fileScale.getX())));
         }
-        if (fitSlide) {
-            widthProperty().addListener(o -> fit());
-            heightProperty().addListener(o -> fit());
-            content.prefWidthProperty().addListener(o -> fit());
-            content.prefHeightProperty().addListener(o -> fit());
+        if (board) {
+            content.prefWidthProperty().addListener(o -> requestLayout());
+            content.prefHeightProperty().addListener(o -> requestLayout());
         }
     }
 
-    private void fit() {
-        if (!fitSlide || getWidth() < 2 || getHeight() < 2) return;
-        WhiteboardPane board = (WhiteboardPane) content;
-        double width = getWidth() - snappedLeftInset() - snappedRightInset();
-        double height = getHeight() - snappedTopInset() - snappedBottomInset();
-        // Use the available area before scroll bars. Otherwise crossing 100%
-        // would change the base scale when a scroll bar appeared.
-        double scale = Math.min(width / board.getCanvasW(), height / board.getCanvasH());
-        if (scale > 0) board.setFitScale(scale);
+    boolean isFittingBoard() { return fittingBoard; }
+
+    ReadOnlyDoubleProperty fittedScaleProperty() { return fittedScale.getReadOnlyProperty(); }
+
+    void fitBoard() {
+        fittingBoard = true;
+        restoreFocus = false;
+        // A previously scrolled manual view must not reduce the fitting area.
+        setHbarPolicy(ScrollBarPolicy.NEVER);
+        setVbarPolicy(ScrollBarPolicy.NEVER);
+        setHvalue(0);
+        setVvalue(0);
+        requestLayout();
+    }
+
+    @Override protected void layoutChildren() {
+        // Measure once after both dimensions have settled, before ScrollPane
+        // chooses the viewport and its bars. The page itself stays in board units.
+        if (fittingBoard || fitSlide) {
+            WhiteboardPane board = (WhiteboardPane) content;
+            double width = getWidth() - snappedLeftInset() - snappedRightInset();
+            double height = getHeight() - snappedTopInset() - snappedBottomInset();
+            double scale = Math.min(width / board.getCanvasW(), height / board.getCanvasH());
+            if (scale > 0 && Double.isFinite(scale)) {
+                if (fitSlide) board.setFitScale(scale);
+                else {
+                    board.setFittedZoom(scale);
+                    fittedScale.set(scale);
+                }
+            }
+        }
+        super.layoutChildren();
     }
 
     void setZoom(double level) {
+        if (fittingBoard) {
+            fittingBoard = false;
+            setHbarPolicy(ScrollBarPolicy.AS_NEEDED);
+            setVbarPolicy(ScrollBarPolicy.AS_NEEDED);
+        }
         Bounds vp = getViewportBounds();
         if (content instanceof WhiteboardPane && !restoreFocus && vp.getWidth() > 0 && vp.getHeight() > 0) {
             focusX = centre(getHvalue(), holder.getWidth(), vp.getWidth());
@@ -86,6 +116,7 @@ final class ZoomView extends ScrollPane {
     }
 
     private void restoreCentre() {
+        if (!restoreFocus) return;
         restoreFocus = false;
         if (getScene() == null) return;
         getScene().getRoot().layout();

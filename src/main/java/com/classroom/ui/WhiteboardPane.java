@@ -1383,19 +1383,31 @@ public class WhiteboardPane extends StackPane {
         level = Math.round(level * 10.0) / 10.0;
         if (level < 0.5) level = 0.5;
         if (level > 3.0) level = 3.0;
-        this.zoomLevel = level;
-        // Use the pivot-(0,0) Scale transform instead of setScaleX/Y.
-        // setScaleX/Y pivots from node centre, pushing visual bounds into negative
-        // coordinates in the parent Group and breaking the centering StackPane layout.
-        scaleTransform.setX(level * fitScale);
-        scaleTransform.setY(level * fitScale);
-        if (editor != null) InlineTextEditor.styleGuide(editor.outline, level * fitScale);
-        refreshResolution(false);
+        setFittedZoom(level);
+    }
+
+    /** Fit can be fractional and outside the range of the manual zoom buttons. */
+    void setFittedZoom(double level) {
+        if (zoomLevel == level) return;
+        zoomLevel = level;
+        updateViewScale();
     }
 
     void setFitScale(double scale) {
+        if (fitScale == scale) return;
         fitScale = scale;
-        setZoom(zoomLevel);
+        updateViewScale();
+    }
+
+    private void updateViewScale() {
+        double scale = zoomLevel * fitScale;
+        scaleTransform.setX(scale);
+        scaleTransform.setY(scale);
+        updateHandles();
+        if (editor != null) InlineTextEditor.styleGuide(editor.outline, scale);
+        if (drawMode == DrawMode.SHAPE_TEXT && previewNode instanceof Rectangle guide)
+            InlineTextEditor.styleGuide(guide, scale);
+        refreshResolution(false);
     }
 
     /** Slide, ink, shapes and handles all inherit the same pivot and transform.
