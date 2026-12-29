@@ -229,6 +229,21 @@ final class DrawingTools {
         }
     }
 
+    void shortcut(KeyEvent e) {
+        if (active == null || active.editingText() || e.getTarget() instanceof TextInputControl
+                || e.isAltDown() || e.isConsumed()) return;
+        Button target = switch (e.getCode()) {
+            case DELETE -> delete;
+            case Z -> e.isShortcutDown() ? (e.isShiftDown() ? redo : undo) : null;
+            case Y -> e.isShortcutDown() ? redo : null;
+            default -> null;
+        };
+        if (target != null && !target.isDisabled()) {
+            target.fire();
+            e.consume();
+        }
+    }
+
     private static Region rule() {
         Region line = new Region();
         line.getStyleClass().add("rail-rule");

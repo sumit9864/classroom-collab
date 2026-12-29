@@ -301,6 +301,7 @@ public class TeacherUI {
         });
         workspace = new Workspace(tabPane, zoom, theme, true, sessionAddress());
         workspace.teacher(stage, syncTabsBtn, studentListView, drawing);
+        workspace.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, drawing::shortcut);
 
         // ── PPT SERVICE ────────────────────────────────────────────────────
         pptService = new PptService();
