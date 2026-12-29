@@ -173,7 +173,7 @@ public class WhiteboardPane extends StackPane {
     private enum SelectAction { NONE, MOVING, RESIZING }
     private SelectAction selectAction  = SelectAction.NONE;
     private int          pressedHandle = -1;
-    private double       sDragX, sDragY;
+    private javafx.geometry.Point2D dragOrigin;
     private double       origX, origY;
     private ShapeData    origSdCopy;
 
@@ -773,7 +773,7 @@ public class WhiteboardPane extends StackPane {
             ShapeData hit = pick(e);
             selectShape(hit == null ? id : hit.getId());
             selectAction = SelectAction.MOVING;
-            sDragX = e.getSceneX(); sDragY = e.getSceneY();
+            dragOrigin = shapeOverlayPane.sceneToLocal(e.getSceneX(), e.getSceneY());
             ShapeData sd = shapeDataMap.get(selectedShapeId);
             if (sd != null) { 
                 origX = sd.getX(); origY = sd.getY();
@@ -783,11 +783,10 @@ public class WhiteboardPane extends StackPane {
         g.setOnMouseDragged(e -> {
             if (drawMode != DrawMode.SELECT || selectAction != SelectAction.MOVING) return;
             e.consume();
-            double dx = (e.getSceneX() - sDragX) / (zoomLevel * fitScale);
-            double dy = (e.getSceneY() - sDragY) / (zoomLevel * fitScale);
+            var delta = shapeOverlayPane.sceneToLocal(e.getSceneX(), e.getSceneY()).subtract(dragOrigin);
             ShapeData sd = shapeDataMap.get(selectedShapeId);
             if (sd == null) return;
-            sd.setX(origX + dx); sd.setY(origY + dy);
+            sd.setX(origX + delta.getX()); sd.setY(origY + delta.getY());
             syncNodeFromData(sd);
             updateHandles();
             // Stream position to students while dragging (throttled)
@@ -846,8 +845,14 @@ public class WhiteboardPane extends StackPane {
         double[][] pts = handlePositions(sd);
         for (int i = 0; i < handles.size() && i < pts.length; i++) {
             handles.get(i).setCursor(pts.length == 2 ? Cursor.CROSSHAIR : CORNER_CURSORS[i]);
-            handles.get(i).setX(pts[i][0] - HANDLE_SZ / 2);
-            handles.get(i).setY(pts[i][1] - HANDLE_SZ / 2);
+            double scale = zoomLevel * fitScale;
+            double size = HANDLE_SZ / scale;
+            Rectangle handle = handles.get(i);
+            handle.setWidth(size);
+            handle.setHeight(size);
+            handle.setStrokeWidth(1.5 / scale);
+            handle.setX(pts[i][0] - size / 2);
+            handle.setY(pts[i][1] - size / 2);
         }
     }
 
@@ -875,7 +880,7 @@ public class WhiteboardPane extends StackPane {
             e.consume();
             selectAction = SelectAction.RESIZING;
             pressedHandle = handles.indexOf(h);
-            sDragX = e.getSceneX(); sDragY = e.getSceneY();
+            dragOrigin = shapeOverlayPane.sceneToLocal(e.getSceneX(), e.getSceneY());
             origSdCopy = sd.copy();
         });
         h.setOnMouseDragged(e -> {
@@ -914,8 +919,9 @@ public class WhiteboardPane extends StackPane {
         // Always measure from the press, even after the moving corner changes sides.
         double[][] original = handlePositions(origSdCopy);
         double[] start = original[pressedHandle];
-        double x = start[0] + (event.getSceneX() - sDragX) / (zoomLevel * fitScale);
-        double y = start[1] + (event.getSceneY() - sDragY) / (zoomLevel * fitScale);
+        var delta = shapeOverlayPane.sceneToLocal(event.getSceneX(), event.getSceneY()).subtract(dragOrigin);
+        double x = start[0] + delta.getX();
+        double y = start[1] + delta.getY();
         if (original.length == 2) {
             // Lines and arrows have ordered endpoints and signed deltas.
             if (pressedHandle == 0) updateShapeGeometry(sd, x, y, original[1][0], original[1][1]);

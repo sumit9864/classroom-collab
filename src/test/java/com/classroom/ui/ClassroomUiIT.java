@@ -420,8 +420,13 @@ class ClassroomUiIT {
     }
 
     private static void press(Stage stage, String label) {
-        stage.getScene().getRoot().lookupAll(".button").stream().filter(Button.class::isInstance)
-                .map(Button.class::cast).filter(b -> label.equals(b.getText())).findFirst().orElseThrow().fire();
+        if (label.startsWith("Clear")) {
+            var menu = (MenuButton)control(stage, "clear-menu");
+            menu.show();
+            menu.getItems().stream().filter(item -> label.equalsIgnoreCase(item.getText()))
+                    .findFirst().orElseThrow().fire();
+            menu.hide();
+        } else control(stage, label.toLowerCase(Locale.ROOT)).fire();
     }
 
     @Test void zoomedInputKeepsLogicalCoordinatesAndPenWidthThroughUndo() throws Exception {
@@ -435,7 +440,11 @@ class ClassroomUiIT {
                 var sizes = (ComboBox<?>)stage.getScene().lookup(".combo-box");
                 assertEquals("800x500 (Small)", sizes.getItems().get(0));
                 assertEquals("1280x720 (Large)", sizes.getValue());
-                assertEquals(3, ((Slider)stage.getScene().lookup(".slider")).getValue());
+                var width = (MenuButton)control(stage, "stroke-width");
+                width.show();
+                var content = ((CustomMenuItem)width.getItems().get(0)).getContent();
+                assertEquals(3, ((Slider)content.lookup("#stroke-slider")).getValue());
+                width.hide();
                 page.setCanvasSize(300, 210);
                 page.setZoom(3);
                 render(stage);
@@ -484,6 +493,193 @@ class ClassroomUiIT {
         params.setFill(javafx.scene.paint.Color.TRANSPARENT);
         var image = pane.getChildren().get(index).snapshot(params, null);
         return image.getPixelReader().getColor(x, y).getOpacity();
+    }
+
+    private static void setWidth(Stage s, int width) {
+        var button = (MenuButton)control(s, "stroke-width");
+        button.show();
+        var panel = ((CustomMenuItem)button.getItems().get(0)).getContent();
+        ((Slider)panel.lookup("#stroke-slider")).setValue(width);
+        button.hide();
+        assertEquals(width + " px", button.getText());
+    }
+
+    @Test void teacherToolsDrawImmediatelyAndRememberInkAcrossModules() throws Exception {
+        fx(() -> {
+            Stage s = new Stage();
+            TeacherUI teacher = new TeacherUI(s, null);
+            teacher.show();
+            try {
+                render(s);
+                WhiteboardPane page = field(teacher, "whiteboardPane");
+                WhiteboardPane slides = field(teacher, "pptWhiteboardPane");
+                var ink = page.getChildren().get(1);
+                var shapes = page.getChildren().get(2);
+                assertTrue(((ToggleButton)control(s, "tool-pen")).isSelected());
+                assertTrue(((ToggleButton)control(s, "ink-black")).isSelected());
+                assertTrue(control(s, "undo").isDisabled());
+                drag(ink, 20, 70, 200, 70);
+                var stroke = page.getFullState().strokes.get(0);
+                assertEquals("#000000", stroke.getColorHex());
+                assertEquals(3, stroke.getStrokeWidth());
+                control(s, "tool-arrow").fire();
+                pointer(shapes, MouseEvent.MOUSE_PRESSED, 40, 120, 1, false);
+                assertTrue(page.getShapeDataMap().isEmpty());
+                pointer(shapes, MouseEvent.MOUSE_DRAGGED, 190, 120, 1, false);
+                pointer(shapes, MouseEvent.MOUSE_RELEASED, 190, 120, 1, false);
+                var arrow = page.getFullState().shapes.get(0);
+                assertEquals(ShapeData.ShapeType.ARROW, arrow.getType());
+                assertEquals("#000000", arrow.getStrokeHex());
+                assertEquals(3, arrow.getStrokeWidth());
+                control(s, "ink-blue").fire();
+                setWidth(s, 7);
+                for (String tool : List.of("rectangle", "ellipse", "line", "arrow")) {
+                    control(s, "tool-" + tool).fire();
+                    assertFalse(((InkPalette)control(s, "ink-palette")).isShowing());
+                    drag(shapes, 300, 300, 420, 370);
+                    var state = page.getFullState();
+                    var shape = state.shapes.get(state.shapes.size()-1);
+                    assertEquals("#2354FF", shape.getStrokeHex());
+                    assertEquals(7, shape.getStrokeWidth());
+                }
+                control(s, "tool-eraser").fire();
+                assertFalse(s.getScene().lookup("#quick-colors").isVisible());
+                control(s, "tool-pen").fire();
+                assertTrue(s.getScene().lookup("#quick-colors").isVisible());
+                assertTrue(((ToggleButton)control(s, "ink-blue")).isSelected());
+                control(s, "module-1").fire();
+                assertTrue(s.getScene().lookup("#board-size").isDisabled());
+                assertTrue(control(s, "undo").isDisabled());
+                assertEquals(Color.web("#2354FF"), field(slides, "currentColor"));
+                assertEquals(7d, (double)field(slides, "strokeWidth"));
+                control(s, "ink-green").fire();
+                for (int module : List.of(2, 3)) {
+                    control(s, "module-" + module).fire();
+                    assertFalse(s.getScene().lookup("#drawing-rail").isManaged());
+                    assertFalse(s.getScene().lookup("#drawing-controls").isManaged());
+                }
+                control(s, "module-0").fire();
+                assertFalse(control(s, "undo").isDisabled());
+                assertTrue(s.getScene().lookup("#drawing-rail").isManaged());
+                assertFalse(s.getScene().lookup("#board-size").isDisabled());
+                drag(ink, 30, 50, 250, 50);
+                var last = page.getFullState().strokes.get(1);
+                assertEquals("#009969", last.getColorHex());
+                assertEquals(7, last.getStrokeWidth());
+            } finally { s.close(); }
+        });
+    }
+
+    @Test void layerCommandsShortcutsAndSelectionFollowTheVisibleSurface() throws Exception {
+        fx(() -> {
+            Stage s = new Stage();
+            TeacherUI teacher = new TeacherUI(s, null);
+            teacher.show();
+            try {
+                render(s);
+                WhiteboardPane page = field(teacher, "whiteboardPane");
+                var shapes = (Pane)page.getChildren().get(2);
+                var ink = page.getChildren().get(1);
+                control(s, "tool-rectangle").fire();
+                drag(shapes, 60, 60, 180, 160);
+                control(s, "tool-select").fire();
+                assertTrue(control(s, "delete-shape").isDisabled());
+                Node rect = shapes.getChildren().get(0);
+                pointer(rect, MouseEvent.MOUSE_PRESSED, 60, 60, 1, false);
+                pointer(rect, MouseEvent.MOUSE_RELEASED, 60, 60, 1, false);
+                assertFalse(control(s, "delete-shape").isDisabled());
+                key(page, javafx.scene.input.KeyCode.DELETE, false);
+                assertTrue(page.getShapeDataMap().isEmpty());
+                assertTrue(control(s, "delete-shape").isDisabled());
+                key(page, javafx.scene.input.KeyCode.Z, true);
+                assertEquals(1, page.getShapeDataMap().size());
+                key(page, javafx.scene.input.KeyCode.Y, true);
+                assertTrue(page.getShapeDataMap().isEmpty());
+                control(s, "undo").fire();
+                control(s, "tool-pen").fire();
+                control(s, "layer-annotate").fire();
+                drag(ink, 30, 80, 150, 80);
+                assertTrue(control(s, "redo").isDisabled());
+                control(s, "layer-board").fire();
+                press(s, "Clear Board");
+                assertTrue(page.getShapeDataMap().isEmpty());
+                assertTrue(page.getFullState().strokes.get(0).isAnnotation());
+                press(s, "Clear Annotations");
+                assertTrue(page.getFullState().strokes.isEmpty());
+                control(s, "undo").fire();
+                control(s, "undo").fire();
+                assertEquals(1, page.getShapeDataMap().size());
+                assertEquals(1, page.getFullState().strokes.size());
+                control(s, "redo").fire();
+                control(s, "redo").fire();
+                assertTrue(page.getFullState().strokes.isEmpty());
+                assertTrue(page.getShapeDataMap().isEmpty());
+                assertTrue(control(s, "redo").isDisabled());
+                control(s, "tool-text").fire();
+                drag(shapes, 70, 90, 320, 140);
+                TextArea text = (TextArea)page.lookup("#inline-text");
+                text.setText("Initial text");
+                key(text, javafx.scene.input.KeyCode.Z, true);
+                assertTrue(page.editingText());
+                assertTrue(page.getFullState().strokes.isEmpty());
+                text.setText("Saved text");
+                control(s, "tool-pen").fire();
+                assertFalse(page.editingText());
+                assertEquals("Saved text", page.getFullState().shapes.get(0).getText());
+                press(s, "Undo");
+                assertTrue(page.getShapeDataMap().isEmpty());
+            } finally { s.close(); }
+        });
+    }
+
+    @Test void localContrastAndCompactLayoutPreserveInkAndStudentReadOnlyMode() throws Exception {
+        fx(() -> {
+            Stage s = new Stage();
+            var student = new StudentUI(s, null);
+            student.show();
+            try {
+                render(s);
+                assertNull(s.getScene().lookup("#drawing-rail"));
+                assertNull(s.getScene().lookup("#drawing-controls"));
+                WhiteboardPane page = field(student, "whiteboardPane");
+                page.applyStroke(new StrokeData(List.of(new double[]{40, 40}, new double[]{190, 40}), "#000000", 3, false));
+                page.addShape(new ShapeData(ShapeData.ShapeType.TEXT, 10, 90, 180, 55, "#000000", 3, "Test", 16, false));
+                for (boolean dark : List.of(true, false)) {
+                    control(s, "theme-switch").fire();
+                    var pixels = page.getChildren().get(0).snapshot(null, null).getPixelReader();
+                    assertEquals(dark, pixels.getColor(100, 40).getRed() > .8);
+                    var label = (javafx.scene.text.Text)page.getChildren().get(2).lookup("Text");
+                    assertEquals(dark, ((Color)label.getFill()).getRed() > .8);
+                    assertEquals("#000000", page.getFullState().strokes.get(0).getColorHex());
+                    assertEquals("#000000", page.getFullState().shapes.get(0).getStrokeHex());
+                    assertNull(page.undo());
+                }
+            } finally { s.close(); }
+
+            Stage host = new Stage();
+            new TeacherUI(host, null).show();
+            try {
+                var root = host.getScene().getRoot();
+                control(host, "student-count").fire();
+                for (int width : List.of(900, 1024, 1120, 1366)) {
+                    int height = width == 900 ? 510 : 700;
+                    root.resize(width, height);
+                    render(host);
+                    for (String id : List.of("tool-select", "delete-shape", "board-size", "clear-menu", "zoom-in")) {
+                        Node n = root.lookup("#" + id);
+                        var bounds = n.localToScene(n.getLayoutBounds());
+                        assertTrue(bounds.getMinY() >= 0 && bounds.getMaxY() <= height &&
+                                bounds.getMinX() >= 0 && bounds.getMaxX() <= width, id + " at " + width);
+                    }
+                    Node tools = root.lookup("#drawing-rail"), surface = root.lookup(".modules");
+                    assertTrue(tools.getBoundsInParent().getMaxX() <= surface.localToParent(surface.getLayoutBounds()).getMinX(),
+                            () -> "Rail " + tools.getBoundsInParent() + " board " + surface.localToParent(surface.getLayoutBounds()));
+                    var footer = root.lookup("#drawing-controls");
+                    assertTrue(footer.localToScene(footer.getLayoutBounds()).getMinY() >=
+                            surface.localToScene(surface.getLayoutBounds()).getMaxY());
+                }
+            } finally { host.close(); }
+        });
     }
 
     @Test void nestedSelectionMovesOnlyInnerObjectAndCanCycleToParent() throws Exception {
@@ -696,15 +892,15 @@ class ClassroomUiIT {
         fx(() -> {
             zoom(windows[1], "out").fire();
             render(windows[1]);
-            boards[0].setDrawMode(WhiteboardPane.DrawMode.SHAPE_RECT);
+            control(windows[0], "tool-rectangle").fire();
             Node layer = boards[0].getChildren().stream().filter(Pane.class::isInstance).findFirst().orElseThrow();
             drag(layer, 320, 240, 640, 480);
-            boards[0].setDrawMode(WhiteboardPane.DrawMode.FREEHAND);
+            control(windows[0], "tool-pen").fire();
             boards[0].setCurrentColor(javafx.scene.paint.Color.RED);
-            boards[0].setStrokeWidth(8);
+            setWidth(windows[0], 8);
             Canvas pen = (Canvas)boards[0].getChildren().get(2);
             drag(pen, 30, 80, 250, 80);
-            boards[0].setDrawMode(WhiteboardPane.DrawMode.ERASER);
+            control(windows[0], "tool-eraser").fire();
         });
         await(() -> boards[1].getFullState().strokes.size() == 1);
         fx(() -> {
@@ -741,8 +937,8 @@ class ClassroomUiIT {
         });
         // Use the actual buttons and check the peer after each operation.
         fx(() -> {
-            boards[0].setDrawMode(WhiteboardPane.DrawMode.FREEHAND);
-            boards[0].setAnnotationMode(true);
+            control(windows[0], "tool-pen").fire();
+            control(windows[0], "layer-annotate").fire();
             drag(boards[0].getChildren().get(2), 55, 250, 355, 250);
         });
         await(() -> boards[1].getFullState().strokes.size() == 3);
@@ -808,7 +1004,7 @@ class ClassroomUiIT {
                 pages[1] = field(student[0], "whiteboardPane");
                 ((TabPane)field(teacher[0], "tabPane")).getSelectionModel().select(0);
                 render(windows[0]);
-                pages[0].setDrawMode(WhiteboardPane.DrawMode.SHAPE_TEXT);
+                control(windows[0], "tool-text").fire();
                 drag(pages[0].getChildren().get(2), 100, 100, 320, 150);
                 ((TextArea)pages[0].lookup("#inline-text")).setText("Live");
             });

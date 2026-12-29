@@ -4,9 +4,22 @@ A LAN-based real-time classroom collaboration desktop app where a teacher hosts 
 
 ---
 
+## v7 · Teacher drawing controls
+
+[Light preview](docs/Whiteboard-v7.png) · [Dark preview](docs/Whiteboard-v7-dark.png) · [Roadmap and progress](docs/APPROVED_DESIGN_AND_PLAN.md)
+
+The screenshots show sample lesson content rendered by the packaged app. Each new session starts with a blank 1280 × 720 whiteboard. The pen starts at 3 px in black. Draw immediately or choose any shape. Picking a color is optional.
+
+- Use the left rail to select and resize, draw freehand, erase, draw a rectangle, ellipse, line or arrow, or enter text. Hover over an icon for its name. The last button deletes a selected shape.
+- The six quick colors appear beside the drawing tools. A check identifies the active color. The palette hides during selection and erasing without moving the board. The selected ink and width carry over to Slides and back.
+- Use **Board** for the base layer and **Annotate** for temporary notes. The width control in the bottom bar opens a 1–12 px slider. The dimensions control changes the whiteboard preset. Each slide keeps its own aspect ratio.
+- The **Clear** menu offers separate layer actions. At narrow widths it uses a layers icon. Undo and redo follow the active board or slide. Use Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z outside text editing. Delete removes the selected shape. While typing, the text field handles editing shortcuts.
+- On dark whiteboards pure black ink appears light for readability. Its saved and transmitted color remains black. Slide annotations retain their original colors. The background dots are a local drawing guide.
+- Students see the shared content and keep their own zoom and theme. Only the teacher gets the drawing controls.
+
 ## v6 · Session setup and shared workspace
 
-Phase 1 of the [redesign plan](docs/APPROVED_DESIGN_AND_PLAN.md) covers the Teacher and Student forms and the controls around all four modules. The [screen designs](docs/Classroom-Collab-Updated.pdf) show the full target application. The [roadmap](docs/Classroom-Collab-Roadmap.pdf) schedules changes inside each module. Whiteboard tools are next in v7.
+Phase 1 of the [redesign plan](docs/APPROVED_DESIGN_AND_PLAN.md) covers the Teacher and Student forms and the controls around all four modules. The [screen designs](docs/Classroom-Collab-Updated.pdf) show the full target application. The [roadmap](docs/Classroom-Collab-Roadmap.pdf) schedules changes inside each module. Phase 2A is included in v7. Responsive fixed-canvas fitting follows in v8.
 
 ## Features
 
@@ -107,7 +120,7 @@ java -jar target/classroom-collab-1.0-SNAPSHOT.jar
 
 ### Ink colors and code font
 
-- Open **Color** on the teacher toolbar to choose among 130 swatches. Use the first column for black, grays and white. For a custom color, enter a six-digit value such as `#3355FF` in **Hex** and press Enter or click **Apply**. The choice applies to new ink, shapes and text on the whiteboard and slides.
+- Open the multicolor button below the quick colors to choose among 130 swatches. Use the first column for black, grays and white. For a custom color, enter a six-digit value such as `#3355FF` in **Hex** and press Enter or click **Apply**. The choice applies to new ink, shapes and text on the whiteboard and slides.
 - Both code views and the line numbers use bundled Maple Mono Regular. There is no font installation step. The application falls back to the system monospace font if the bundled font cannot load. The font is distributed under the SIL Open Font License 1.1 in [MapleMono-LICENSE.txt](src/main/resources/fonts/MapleMono-LICENSE.txt).
 
 ### Text and selection
@@ -128,7 +141,7 @@ Open a .pptx file in **Slides**. The app shows the first slide as soon as it is 
 - The whiteboard opens at **1280x720 (Large)**. Choose **800x500 (Small)** for a smaller drawing area.
 - **Freehand** starts at width **3**. It smooths small hand movements and draws a solid line with round ends. A click places a dot. Zooming in redraws the curve at higher resolution.
 - **Arrow** starts when you drag. A click alone leaves the page and undo history unchanged.
-- **Clear Board** removes whiteboard strokes and shapes. **Clear Annotations** removes only the annotation layer. One **Undo** restores the cleared layer, and **Redo** clears it again.
+- **Clear board** removes strokes and shapes from the base layer of the current board or slide. **Clear annotations** removes only the annotation layer. One **Undo** restores the cleared layer, and **Redo** clears it again.
 - The whiteboard and each PPT slide keep separate histories of up to 100 edits during the session. A new edit after undo replaces the pending redo history. Clearing an empty layer has no effect.
 
 ### Zoom and canvas size
@@ -181,6 +194,7 @@ src/main/java/com/classroom/
 │   ├── Workspace.java          Role-based navigation, roster, address and zoom
 │   ├── TeacherUI.java          Full teacher interface (whiteboard, PPT, code, files)
 │   ├── StudentUI.java          Full student interface (view-only + file saving)
+│   ├── DrawingTools.java       Shared drawing rail, swatches and bottom controls
 │   ├── InkPalette.java         Grid and custom color entry
 │   ├── InlineTextEditor.java   Live text entry on the board and slides
 │   ├── ShapePicker.java        Selection of nested and overlapping objects
