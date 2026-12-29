@@ -59,7 +59,8 @@ public class WhiteboardPane extends StackPane {
     private boolean annotationMode = false;
     private DrawMode drawMode      = DrawMode.FREEHAND;
     private Color  currentColor       = Color.BLACK;
-    private Color  canvasBgColor      = Color.WHITE;        // canvas fill (theme-aware)
+    private boolean darkPaper;
+    private Paint  canvasBgColor      = Color.WHITE;        // canvas fill (theme-aware)
     private String containerBgStyle   = "#e0e0e0";          // outer pane bg (theme-aware)
     static final double DEFAULT_STROKE_WIDTH = 3.0;
     private double strokeWidth = DEFAULT_STROKE_WIDTH;
@@ -290,7 +291,7 @@ public class WhiteboardPane extends StackPane {
                 erase(activeGc(), currentPoints, strokeWidth, annotationMode);
                 sendProgress();
             } else {
-                drawDot(progressGc, currentPoints.get(0), currentColor, strokeWidth);
+                drawDot(progressGc, currentPoints.get(0), visibleInk(currentColor), strokeWidth);
                 previewInk.append(new Path2D.Double(), x, y);
             }
         });
@@ -338,7 +339,7 @@ public class WhiteboardPane extends StackPane {
         } else {
             Path2D.Double part = new Path2D.Double();
             previewInk.append(part, x, y);
-            paintPath(progressGc, part, currentColor, strokeWidth);
+            paintPath(progressGc, part, visibleInk(currentColor), strokeWidth);
         }
     }
 
@@ -415,7 +416,7 @@ public class WhiteboardPane extends StackPane {
     // ── Shape preview (dashed outline while dragging) ─────────────────────────
     private void startPreview(double x, double y) {
         if (previewNode != null) shapeOverlayPane.getChildren().remove(previewNode);
-        Color c = currentColor;
+        Color c = visibleInk(currentColor);
         switch (drawMode) {
             case SHAPE_TEXT: {
                 Rectangle guide = new Rectangle(x, y, 1, 1);
@@ -643,7 +644,7 @@ public class WhiteboardPane extends StackPane {
     /** Builds a Group node from ShapeData. Optionally attaches interactive handlers. */
     private Group buildGroup(ShapeData sd) {
         Group g = new Group();
-        Color c = Color.web(sd.getStrokeHex());
+        Color c = visibleInk(Color.web(sd.getStrokeHex()));
         switch (sd.getType()) {
             case RECT: {
                 Rectangle r = new Rectangle(sd.getX(), sd.getY(), sd.getW(), sd.getH());
@@ -1099,7 +1100,7 @@ public class WhiteboardPane extends StackPane {
         }
         Path2D.Double path = new Path2D.Double();
         for (double[] p : delta.getPoints()) previewInk.append(path, p[0], p[1]);
-        paintPath(progressGc, path, Color.web(delta.getColorHex()), delta.getStrokeWidth());
+        paintPath(progressGc, path, visibleInk(Color.web(delta.getColorHex())), delta.getStrokeWidth());
     }
 
     public void clearStrokeProgress() {
@@ -1115,12 +1116,12 @@ public class WhiteboardPane extends StackPane {
         progressGc.clearRect(0, 0, getCanvasW(), getCanvasH());
     }
 
-    private static void drawDot(GraphicsContext gc, double[] p, Color color, double width) {
+    private static void drawDot(GraphicsContext gc, double[] p, Paint color, double width) {
         gc.setFill(color);
         gc.fillOval(p[0] - width / 2, p[1] - width / 2, width, width);
     }
 
-    private static void paintPath(GraphicsContext gc, Path2D.Double path, Color color, double width) {
+    private static void paintPath(GraphicsContext gc, Path2D.Double path, Paint color, double width) {
         gc.setStroke(color);
         gc.setLineWidth(width);
         gc.setLineCap(StrokeLineCap.ROUND);
@@ -1170,9 +1171,9 @@ public class WhiteboardPane extends StackPane {
         if (ERASER.equals(stroke.getColorHex())) {
             erase(gc, points, width, stroke.isAnnotation());
         } else if (points.size() == 1) {
-            drawDot(gc, points.get(0), Color.web(stroke.getColorHex()), width);
+            drawDot(gc, points.get(0), visibleInk(Color.web(stroke.getColorHex())), width);
         } else {
-            paintPath(gc, InkPath.curve(points), Color.web(stroke.getColorHex()), width);
+            paintPath(gc, InkPath.curve(points), visibleInk(Color.web(stroke.getColorHex())), width);
         }
     }
 
@@ -1311,6 +1312,14 @@ public class WhiteboardPane extends StackPane {
     public double getCanvasW()                 { return getPrefWidth(); }
     public double getCanvasH()                 { return getPrefHeight(); }
     private GraphicsContext activeGc()         { return annotationMode ? annGc : wbGc; }
+    // Pure black is the default logical ink. Give it contrast locally on dark paper.
+    // The stored and transmitted colors stay unchanged, including on slides.
+    private Color visibleInk(Color color) {
+        return darkPaper && Color.BLACK.equals(color) ? Color.web("#f1f5ff") : color;
+    }
+
+    String textInk(String hex) { return toHex(visibleInk(Color.web(hex))); }
+
     private static String toHex(Color c) {
         return String.format("#%02X%02X%02X",
                 Math.round(c.getRed()*255), Math.round(c.getGreen()*255), Math.round(c.getBlue()*255));
@@ -1402,7 +1411,25 @@ public class WhiteboardPane extends StackPane {
      * Triggers a full redraw so existing strokes remain visible.
      */
     public void setCanvasBgColor(Color canvas, String containerHex) {
-        this.canvasBgColor    = canvas;
+        boolean dark = !isTransparentBackground && canvas.getBrightness() < .45;
+        if (dark != darkPaper) {
+            darkPaper = dark;
+            for (ShapeData shape : shapeDataMap.values()) {
+                if (!Color.BLACK.equals(Color.web(shape.getStrokeHex()))) continue;
+                rebuildNode(shape);
+                if (editor != null && editor.draft.getId().equals(shape.getId()))
+                    shapeNodeMap.get(shape.getId()).setVisible(false);
+            }
+            if (editor != null) editor.updateInk(this);
+        }
+        // Tile in board coordinates. Replaying an eraser restores the same dots.
+        if (!isTransparentBackground) {
+            var tile = new javafx.scene.image.WritableImage(24, 24);
+            for (int y = 0; y < 24; y++) for (int x = 0; x < 24; x++)
+                tile.getPixelWriter().setColor(x, y, canvas);
+            tile.getPixelWriter().setColor(12, 12, canvas.interpolate(Color.web("#8095ba"), .32));
+            this.canvasBgColor = new ImagePattern(tile, 0, 0, 24, 24, false);
+        } else this.canvasBgColor = canvas;
         this.containerBgStyle = containerHex;
         if (!isTransparentBackground) {
             setStyle("-fx-background-color: " + containerHex + ";");

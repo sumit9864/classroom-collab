@@ -54,8 +54,7 @@ final class InlineTextEditor extends TextArea {
         outline.heightProperty().bind(heightProperty());
         setPromptText("Type here…");
         setFont(Font.font(shape.getFontSize()));
-        setStyle("-fx-font-family: 'System'; -fx-font-size: " + shape.getFontSize()
-                + "px; -fx-text-fill: " + shape.getStrokeHex() + ";");
+        updateInk(page);
         setText(shape.getText());
         measure.setFont(Font.font(shape.getFontSize()));
         measure.setWrappingWidth(Math.max(1, shape.getW() - 8));
@@ -88,6 +87,11 @@ final class InlineTextEditor extends TextArea {
         focusedProperty().addListener((o, hadFocus, focused) -> {
             if (!focused && getParent() != null) finish.accept(true);
         });
+    }
+
+    void updateInk(WhiteboardPane page) {
+        setStyle("-fx-font-family: 'System'; -fx-font-size: " + draft.getFontSize()
+                + "px; -fx-text-fill: " + page.textInk(draft.getStrokeHex()) + ";");
     }
 
     static void styleGuide(Rectangle guide, double scale) {
