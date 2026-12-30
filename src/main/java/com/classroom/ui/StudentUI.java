@@ -116,6 +116,7 @@ public class StudentUI {
         pptWhiteboardPane.setTransparentBackground(true);
 
         // ── TAB 1: WHITEBOARD ──────────────────────────────────────────────
+        whiteboardPane.setCanvasSize(1280, 720);
         ZoomView boardView = new ZoomView(whiteboardPane, false);
         whiteboardTab = new Tab("  Whiteboard  ", boardView);
         whiteboardTab.setClosable(false);
@@ -186,7 +187,7 @@ public class StudentUI {
         tabPane = new TabPane(whiteboardTab, pptTab, codeTab, fileTab);
         tabPane.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         ZoomBar zoom = new ZoomBar(tabPane);
-        zoom.register(whiteboardTab, boardView::setZoom);
+        zoom.registerBoard(whiteboardTab, boardView);
         zoom.register(pptTab, slideView::setZoom);
         zoom.registerCode(codeTab, codeViewer, lineNumbers);
         zoom.register(fileTab, fileView::setZoom);

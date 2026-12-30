@@ -262,3 +262,11 @@
 .workspace .context-menu .button { -fx-background-color: #2255ea; -fx-text-fill: white; }
 .workspace .context-menu .button:hover { -fx-background-color: #143ec9; }
 .workspace .modules .scroll-pane > .corner { -fx-background-color: -cc-surface; }
+
+/* The whiteboard alone has a persistent Fit mode. Keep the readout stable. */
+.workspace .floating #zoom-fit { -fx-padding: 5 8; -fx-graphic-text-gap: 5; }
+.workspace .floating #zoom-reset { -fx-padding: 5 7; }
+.workspace .floating #zoom-in, .workspace .floating #zoom-out { -fx-padding: 5 7; }
+.workspace:compact .floating #zoom-fit { -fx-padding: 5 6; -fx-content-display: text-only; }
+.workspace:compact .floating #zoom-in, .workspace:compact .floating #zoom-out { -fx-padding: 5 3; }
+.workspace:compact .floating #zoom-reset { -fx-padding: 5 3; -fx-min-width: 48; }

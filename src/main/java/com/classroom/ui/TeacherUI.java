@@ -281,7 +281,7 @@ public class TeacherUI {
         tabPane = new TabPane(whiteboardTab, pptTab, codeTab, fileTab);
         tabPane.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         ZoomBar zoom = new ZoomBar(tabPane);
-        zoom.register(whiteboardTab, boardView::setZoom);
+        zoom.registerBoard(whiteboardTab, boardView);
         zoom.register(pptTab, slideView::setZoom);
         zoom.registerCode(codeTab, codeEditor, lineNumbers);
         zoom.register(fileTab, fileView::setZoom);
