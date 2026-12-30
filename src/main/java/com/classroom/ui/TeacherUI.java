@@ -65,7 +65,7 @@ public class TeacherUI {
     private ZoomView fileView;
 
     // ── Per-slide markings store (PPT export) ─────────────────────────────────
-    private final Map<Integer, WhiteboardPane.SlideState> slideMarkingsMap = new HashMap<>();
+    private final Map<Integer, WhiteboardPane.SurfaceState> slideMarkingsMap = new HashMap<>();
 
     // Phase 5 — File sharing UI refs
     private final java.util.concurrent.ExecutorService fileSender =
@@ -678,14 +678,14 @@ public class TeacherUI {
     }
 
     private void saveSlideMarkings(int idx) {
-        slideMarkingsMap.put(idx, pptWhiteboardPane.saveSlide());
+        slideMarkingsMap.put(idx, pptWhiteboardPane.saveSurface());
     }
 
     private void restoreCurrentSlideMarkings() {
         if (pptService == null || !pptService.isLoaded()) return;
         var saved = slideMarkingsMap.get(pptService.getCurrentIndex());
         if (saved == null) return;
-        pptWhiteboardPane.restoreSlide(saved);
+        pptWhiteboardPane.restoreSurface(saved);
         if (server != null) {
             server.broadcast(new Message(MessageType.FULL_STATE, saved.contents(), "Teacher_PPT"));
         }
@@ -693,7 +693,7 @@ public class TeacherUI {
 
     private void displayAndBroadcastSlide(SlideData sd) {
         if (sd == null) return;
-        pptWhiteboardPane.resetSlide();
+        pptWhiteboardPane.resetSurface();
         if (server != null) {
             server.broadcast(new Message(MessageType.WHITEBOARD_CLEAR, null, "Teacher_PPT"));
             server.broadcast(new Message(MessageType.ANNOTATION_CLEAR, null, "Teacher_PPT"));

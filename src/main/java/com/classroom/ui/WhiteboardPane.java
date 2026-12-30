@@ -84,22 +84,23 @@ public class WhiteboardPane extends StackPane {
         }
     }
 
-    // The teacher keeps history even on a slide whose last action was Clear.
-    record SlideState(FullState contents, List<BoardAction> undo, List<BoardAction> redo) {}
+    // Teacher-only data for an inactive board page or slide. A blank surface
+    // can still have a complete undo or redo stack. Never send these stacks.
+    record SurfaceState(FullState contents, List<BoardAction> undo, List<BoardAction> redo) {}
 
-    SlideState saveSlide() {
+    SurfaceState saveSurface() {
         finishText(true);
-        return new SlideState(getFullState(), List.copyOf(history), List.copyOf(redoStack));
+        return new SurfaceState(getFullState(), List.copyOf(history), List.copyOf(redoStack));
     }
 
-    void restoreSlide(SlideState saved) {
+    void restoreSurface(SurfaceState saved) {
         applyFullState(saved.contents);
         history.addAll(saved.undo);
         redoStack.addAll(saved.redo);
         updateHistoryButtons();
     }
 
-    void resetSlide() {
+    void resetSurface() {
         applyFullState(new FullState(getCanvasW(), getCanvasH(), List.of(), List.of()));
     }
 

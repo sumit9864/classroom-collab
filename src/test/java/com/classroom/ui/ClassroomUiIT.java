@@ -289,6 +289,317 @@ class ClassroomUiIT {
         });
     }
 
+    private static ZoomView boardView(Stage stage) {
+        return (ZoomView) ((TabPane) stage.getScene().lookup(".modules")).getTabs().get(0).getContent();
+    }
+
+    private static void layout(Stage stage, int width, int height) {
+        stage.getScene().getRoot().resize(width, height);
+        render(stage);
+        render(stage);
+    }
+
+    private static void assertFits(Stage stage, WhiteboardPane board) {
+        ZoomView view = boardView(stage);
+        var viewport = view.getViewportBounds();
+        var origin = view.localToScene(0, 0);
+        var bounds = board.localToScene(board.getLayoutBounds());
+        double scale = Math.min(viewport.getWidth()/board.getCanvasW(), viewport.getHeight()/board.getCanvasH());
+        assertTrue(((ToggleButton)control(stage, "zoom-fit")).isSelected());
+        assertEquals(scale, board.getZoom(), 0.00001);
+        assertEquals(Math.round(100 * scale) + "%", zoom(stage, "reset").getText());
+        assertEquals(board.getCanvasW()*scale, bounds.getWidth(), .05);
+        assertEquals(board.getCanvasH()*scale, bounds.getHeight(), .05);
+        assertEquals(origin.getX() + viewport.getWidth()/2, bounds.getCenterX(), .55);
+        assertEquals(origin.getY() + viewport.getHeight()/2, bounds.getCenterY(), .55);
+        assertTrue(view.lookupAll(".scroll-bar").stream().noneMatch(Node::isVisible));
+    }
+
+    private static void preset(Stage host, int index) {
+        ((ComboBox<?>)host.getScene().lookup("#board-size")).getSelectionModel().select(index);
+    }
+
+    @Test void fitCentersAllPresetsAndManualZoomStaysLocalToTheWhiteboard() throws Exception {
+        fx(() -> {
+            Stage s = new Stage();
+            var teacher = new TeacherUI(s, null);
+            teacher.show();
+            try {
+                WhiteboardPane board = field(teacher, "whiteboardPane");
+                int[][] presets = {{800,500}, {1024,768}, {1280,720}, {1920,1080}};
+                for (int index = 0; index < presets.length; index++) {
+                    preset(s, index);
+                    layout(s, 1419, 899);
+                    assertEquals(presets[index][0], board.getCanvasW());
+                    assertEquals(presets[index][1], board.getCanvasH());
+                    assertFits(s, board);
+                    if (index == 0) assertTrue(board.getZoom() > 1);
+                    control(s, "student-count").fire();
+                    layout(s, 900, 540);
+                    assertFits(s, board);
+                    if (index == 3) assertTrue(board.getZoom() < .5);
+                    control(s, "student-count").fire();
+                    layout(s, 1024, 768);
+                    assertFits(s, board);
+                }
+                double fitted = board.getZoom();
+                zoom(s, "in").fire();
+                render(s);
+                assertTrue(board.getZoom() > fitted);
+                assertFalse(boardView(s).isFittingBoard());
+                zoom(s, "reset").fire();
+                layout(s, 900, 540);
+                assertEquals(1, board.getZoom());
+                assertEquals(1920, board.localToScene(board.getLayoutBounds()).getWidth(), .01);
+                assertEquals(2, boardView(s).lookupAll(".scroll-bar").stream().filter(Node::isVisible).count());
+                control(s, "module-2").fire();
+                assertFalse(control(s, "zoom-fit").isManaged());
+                zoom(s, "in").fire();
+                control(s, "module-0").fire();
+                control(s, "student-count").fire();
+                layout(s, 1366, 768);
+                assertEquals("100%", zoom(s, "reset").getText());
+                assertEquals(1, board.getZoom());
+                control(s, "zoom-fit").fire();
+                render(s);
+                assertFits(s, board);
+                control(s, "module-2").fire();
+                assertEquals("110%", zoom(s, "reset").getText());
+            } finally { s.close(); }
+        });
+    }
+
+    @Test void fractionalFitKeepsPointerAndHandleCoordinatesAtAllEdges() throws Exception {
+        fx(() -> {
+            Stage s = new Stage();
+            var teacher = new TeacherUI(s, null);
+            teacher.show();
+            try {
+                WhiteboardPane page = field(teacher, "whiteboardPane");
+                preset(s, 3);
+                control(s, "student-count").fire();
+                layout(s, 915, 554);
+                assertFits(s, page);
+                var view = boardView(s);
+                var vp = view.getViewportBounds();
+                double scale = vp.getWidth() / 1920;
+                double top = (vp.getHeight() - 1080 * scale)/2;
+                var ink = page.getChildren().get(1);
+                // Derive pointer locations from the viewport without using page.localToScene.
+                for (double x : new double[]{10, 1910}) for (double y : new double[]{10, 1070}) {
+                    var at = view.localToScene(x * scale, top + y * scale);
+                    for (var type : List.of(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED)) {
+                        ink.fireEvent(new MouseEvent(type, at.getX(), at.getY(), at.getX(), at.getY(),
+                                MouseButton.PRIMARY, 1, false, false, false, false, type == MouseEvent.MOUSE_PRESSED,
+                                false, false, false, false, true, null));
+                    }
+                    var strokes = page.getFullState().strokes;
+                    assertArrayEquals(new double[]{x,y}, strokes.get(strokes.size()-1).getPoints().get(0), .01);
+                }
+                assertEquals(4, page.getFullState().strokes.size());
+                control(s, "tool-rectangle").fire();
+                Pane overlay = (Pane)page.getChildren().get(2);
+                drag(overlay, 1400, 620, 1800, 960);
+                control(s, "tool-select").fire();
+                Node shape = overlay.getChildren().get(0);
+                pointer(shape, MouseEvent.MOUSE_PRESSED, 1400, 620, 1, false);
+                pointer(shape, MouseEvent.MOUSE_RELEASED, 1400, 620, 1, false);
+                var handle = (javafx.scene.shape.Rectangle)overlay.getChildren().get(3);
+                assertEquals(8, handle.getWidth()*scale, .01);
+                pointer(handle, MouseEvent.MOUSE_PRESSED, 1800, 960, 1, false);
+                control(s, "student-count").fire();
+                layout(s, 1366, 768);
+                assertFits(s, page);
+                assertEquals(8, handle.getWidth()*page.getZoom(), .01);
+                pointer(handle, MouseEvent.MOUSE_DRAGGED, 1200, 420, 1, false);
+                pointer(handle, MouseEvent.MOUSE_RELEASED, 1200, 420, 1, false);
+                var resized = page.getFullState().shapes.get(0);
+                assertEquals(1200, resized.getX(), .01);
+                assertEquals(420, resized.getY(), .01);
+                assertEquals(200, resized.getW(), .01);
+                assertEquals(200, resized.getH(), .01);
+                press(s, "Undo");
+                assertEquals(1800, page.getFullState().shapes.get(0).getX()+
+                        page.getFullState().shapes.get(0).getW(), .01);
+                control(s, "tool-text").fire();
+                drag(overlay, 1550, 940, 1910, 1030);
+                var input = (TextArea)page.lookup("#inline-text");
+                input.setText("Edge note");
+                layout(s, 1100, 600);
+                assertEquals("Edge note", input.getText());
+                key(input, javafx.scene.input.KeyCode.ENTER, true);
+                assertEquals(1550, page.getFullState().shapes.get(1).getX(), .01);
+            } finally { s.close(); }
+        });
+    }
+
+    @Test void livePreviewSurvivesBackingResolutionChangesWithoutCreatingHistory() throws Exception {
+        fx(() -> {
+            var student = new WhiteboardPane(false, null);
+            student.setCanvasSize(800, 500);
+            var partial = new StrokeData(List.of(new double[]{10, 60}, new double[]{180, 60}), "#2354FF", 3, false);
+            student.applyStrokeProgress(partial);
+            assertEquals(1, alpha(student, 3, 70, 60));
+            student.setFittedZoom(1.9);
+            assertEquals(1600, ((Canvas)student.getChildren().get(3)).getWidth());
+            // A node snapshot includes its inverse backing transform and stays in page units.
+            assertEquals(1, alpha(student, 3, 70, 60));
+            assertEquals(0, alpha(student, 3, 140, 120));
+            student.setFittedZoom(.34);
+            assertEquals(1, alpha(student, 3, 70, 60));
+            assertTrue(student.getFullState().strokes.isEmpty());
+            student.applyStroke(partial);
+            assertEquals(0, alpha(student, 3, 70, 60));
+            assertEquals(1, student.getFullState().strokes.size());
+            assertNull(student.undo());
+        });
+    }
+
+    @Test void liveClassKeepsLogicalInkWhenPresetsShrinkAndGrow() throws Exception {
+        var server = new TeacherServer(0, () -> {});
+        server.start();
+        Stage[] stages = new Stage[2];
+        WhiteboardPane[] pages = new WhiteboardPane[2];
+        StudentUI[] peer = new StudentUI[1];
+        var client = new StudentClient("127.0.0.1", server.getPort(), "Learner", message -> {
+            if (message.getType() != DISCONNECT) peer[0].handleMessage(message);
+        });
+        try {
+            fx(() -> {
+                Stage host = stages[0] = new Stage(), guest = stages[1] = new Stage();
+                var teacher = new TeacherUI(host, server);
+                teacher.show();
+                peer[0] = new StudentUI(guest, client);
+                peer[0].show();
+                pages[0] = field(teacher, "whiteboardPane");
+                pages[1] = field(peer[0], "whiteboardPane");
+                host.setMaximized(false);
+                guest.setMaximized(false);
+                host.setWidth(1440); host.setHeight(880);
+                guest.setWidth(820); guest.setHeight(560);
+                preset(host, 3);
+                render(host);
+                drag(pages[0].getChildren().get(1), 1780, 1000, 1890, 1040);
+                control(host, "layer-annotate").fire();
+                control(host, "tool-rectangle").fire();
+                drag(pages[0].getChildren().get(2), 1600, 810, 1810, 920);
+            });
+            Stage host = stages[0], guest = stages[1];
+            WhiteboardPane teacher = pages[0], student = pages[1];
+            client.connect();
+            await(() -> student.getCanvasW() == 1920 && student.getShapeDataMap().size() == 1);
+            fx(() -> {
+                render(host);
+                render(guest);
+                assertFits(host, teacher);
+                assertFits(guest, student);
+                assertNotEquals(teacher.getZoom(), student.getZoom(), .01);
+                control(guest, "theme-switch").fire();
+                zoom(guest, "reset").fire();
+                control(host, "student-count").fire();
+                preset(host, 0);
+            });
+            await(() -> student.getCanvasW() == 800);
+            fx(() -> {
+                render(host);
+                render(guest);
+                assertFits(host, teacher);
+                assertEquals(1, student.getZoom());
+                assertEquals(1, student.getFullState().strokes.size());
+                assertEquals(1, student.getFullState().shapes.size());
+                control(guest, "zoom-fit").fire();
+                preset(host, 3);
+            });
+            await(() -> student.getCanvasW() == 1920);
+            fx(() -> {
+                render(host);
+                render(guest);
+                assertFits(host, teacher);
+                assertFits(guest, student);
+                for (var page : pages) {
+                    assertEquals(1080, page.getCanvasH());
+                    var state = page.getFullState();
+                    assertArrayEquals(new double[]{1890,1040}, state.strokes.get(0).getPoints().get(1), .01);
+                    assertEquals(1600, state.shapes.get(0).getX(), .01);
+                    assertTrue(state.shapes.get(0).isAnnotation());
+                    double green = page.getChildren().get(0).snapshot(null, null)
+                            .getPixelReader().getColor(1835, 1020).getGreen();
+                    assertTrue(page == student ? green > .8 : green < .2);
+                }
+                press(host, "Undo");
+            });
+            await(() -> student.getShapeDataMap().isEmpty());
+            fx(() -> {
+                assertEquals(1, student.getFullState().strokes.size());
+                assertEquals(1920, student.getCanvasW());
+                press(host, "Redo");
+            });
+            await(() -> student.getShapeDataMap().size() == 1);
+            fx(() -> {
+                assertEquals(1600, student.getFullState().shapes.get(0).getX(), .01);
+                assertNull(student.undo());
+            });
+        } finally {
+            client.disconnect();
+            fx(() -> { for (int i = 1; i >= 0; i--) if (stages[i] != null) stages[i].close(); });
+            server.stop();
+        }
+    }
+
+    @Test void scrollingAndManualZoomKeepTheSameLogicalPointUnderTheViewportCenter() throws Exception {
+        Stage[] windows = new Stage[1];
+        WhiteboardPane[] pages = new WhiteboardPane[1];
+        try {
+            fx(() -> {
+                var stage = windows[0] = new Stage();
+                var teacher = new TeacherUI(stage, null);
+                teacher.show();
+                pages[0] = field(teacher, "whiteboardPane");
+                stage.setMaximized(false);
+                stage.setWidth(1000);
+                stage.setHeight(650);
+                preset(stage, 3);
+                render(stage);
+                zoom(stage, "reset").fire();
+            });
+            Stage stage = windows[0];
+            WhiteboardPane page = pages[0];
+            await(() -> boardView(stage).getViewportBounds().getWidth() < 1000);
+            double[] target = new double[2];
+            fx(() -> {
+                ZoomView view = boardView(stage);
+                view.setHvalue(.73);
+                view.setVvalue(.68);
+                render(stage);
+                var center = view.localToScene(view.getViewportBounds().getWidth()/2, view.getViewportBounds().getHeight()/2);
+                var local = page.sceneToLocal(center);
+                assertTrue(local.getX() > 960 && local.getY() > 540);
+                target[0] = local.getX();
+                target[1] = local.getY();
+                for (int i=0; i<4; i++) zoom(stage, "in").fire();
+            });
+            fx(() -> {
+                render(stage);
+                ZoomView view = boardView(stage);
+                var center = view.localToScene(view.getViewportBounds().getWidth()/2, view.getViewportBounds().getHeight()/2);
+                var local = page.sceneToLocal(center);
+                assertEquals(target[0], local.getX(), 1);
+                assertEquals(target[1], local.getY(), 1);
+                assertEquals(1.4, page.getZoom());
+                var layer = page.getChildren().get(1);
+                for (var type : List.of(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED)) {
+                    layer.fireEvent(new MouseEvent(type, center.getX(), center.getY(), center.getX(), center.getY(),
+                            MouseButton.PRIMARY, 1, false, false, false, false, type == MouseEvent.MOUSE_PRESSED,
+                            false, false, false, false, true, null));
+                }
+                assertArrayEquals(target, page.getFullState().strokes.get(0).getPoints().get(0), 1);
+                control(stage, "zoom-fit").fire();
+                render(stage);
+                assertFits(stage, page);
+            });
+        } finally { fx(() -> { if (windows[0] != null) windows[0].close(); }); }
+    }
+
     @Test void independentZoomOnEveryTabForBothRoles() throws Exception {
         for (boolean teacher : List.of(true, false)) {
             fx(() -> {
@@ -315,6 +626,7 @@ class ClassroomUiIT {
                     TextArea gutter = field(role, "lineNumbers");
                     VBox files = field(role, "fileListBox");
                     Button in = zoom(stage, "in"), out = zoom(stage, "out"), reset = zoom(stage, "reset");
+                    reset.fire(); // Check manual steps from actual size, independent of display size.
                     in.fire();
                     assertEquals(1.1, board.getZoom());
                     tabs.getSelectionModel().select(1);
@@ -445,6 +757,7 @@ class ClassroomUiIT {
                 var content = ((CustomMenuItem)width.getItems().get(0)).getContent();
                 assertEquals(3, ((Slider)content.lookup("#stroke-slider")).getValue());
                 width.hide();
+                zoom(stage, "reset").fire(); // Exercise backing resolution at manual zoom.
                 page.setCanvasSize(300, 210);
                 page.setZoom(3);
                 render(stage);

@@ -4,6 +4,12 @@ A LAN-based real-time classroom collaboration desktop app where a teacher hosts 
 
 ---
 
+## v8 · Responsive whiteboard
+
+[Board at 85%](docs/Whiteboard-v8.png) · [Same window with the student list open at 74%](docs/Whiteboard-v8-roster.png)
+
+The teacher chooses the shared board size. Each window starts in **Fit**, which keeps the whole board visible. Open the student list or resize the window and the board scales automatically. Margins appear when the available space and the board have different proportions. You can draw anywhere inside the board.
+
 ## v7 · Teacher drawing controls
 
 [Light preview](docs/Whiteboard-v7.png) · [Dark preview](docs/Whiteboard-v7-dark.png) · [Roadmap and progress](docs/APPROVED_DESIGN_AND_PLAN.md)
@@ -19,7 +25,7 @@ The screenshots show sample lesson content rendered by the packaged app. Each ne
 
 ## v6 · Session setup and shared workspace
 
-Phase 1 of the [redesign plan](docs/APPROVED_DESIGN_AND_PLAN.md) covers the Teacher and Student forms and the controls around all four modules. The [screen designs](docs/Classroom-Collab-Updated.pdf) show the full target application. The [roadmap](docs/Classroom-Collab-Roadmap.pdf) schedules changes inside each module. Phase 2A is included in v7. Responsive fixed-canvas fitting follows in v8.
+Phase 1 of the [redesign plan](docs/APPROVED_DESIGN_AND_PLAN.md) covers the Teacher and Student forms and the controls around all four modules. The [screen designs](docs/Classroom-Collab-Updated.pdf) show the full target application. The [roadmap](docs/Classroom-Collab-Roadmap.pdf) schedules changes inside each module. Phases 2A and 2B are complete. Page history and live page navigation follow in v9.
 
 ## Features
 
@@ -146,9 +152,10 @@ Open a .pptx file in **Slides**. The app shows the first slide as soon as it is 
 
 ### Zoom and canvas size
 
-Choose a tab and click **−** or **+** at the bottom of the window. Each click changes the view by 10 percentage points, from 50% to 300%. Click the percentage to return to 100%. Each tab remembers your setting for the session, even when the teacher locks tab selection.
+Choose a tab and click **−** or **+** at the bottom of the window. Manual zoom runs from 50% to 300% in 10-point steps. Click the percentage to return to manual 100%. Each tab remembers your setting for the session, even when the teacher locks tab selection.
 
-- **Whiteboard** scales the drawing area. Changing the canvas dimensions can temporarily hide markings outside the new edges. Expanding the canvas shows them again.
+- **Whiteboard** starts in **Fit**. The percentage shows the current scale rounded to the nearest whole percent. Fit can go outside the manual range. Pressing **−** or **+** switches to the next manual step. Use the scroll bars to reach areas outside the window. Click **Fit** to see the entire page again.
+- **Board size** changes the shared drawing area for the class. Changing the canvas dimensions can temporarily hide markings outside the new edges. Expanding the canvas shows them again.
 - **Slides** fits the slide at 100%. The slide and all its markings zoom together. Zooming or resizing the window leaves the drawing coordinates and exported positions unchanged. The canvas-size selector applies only to the whiteboard.
 - **Code** scales text and line numbers together. Copying or sharing code preserves the text.
 - **Files** scales the file list, progress indicators and controls. File contents stay unchanged.
@@ -199,7 +206,7 @@ src/main/java/com/classroom/
 │   ├── InlineTextEditor.java   Live text entry on the board and slides
 │   ├── ShapePicker.java        Selection of nested and overlapping objects
 │   ├── ZoomBar.java            Per-tab zoom controls and code font sizing
-│   ├── ZoomView.java           Scrollable canvas, slide fitting and file view
+│   ├── ZoomView.java           Board and slide fitting, scrolling and file view
 │   └── WhiteboardPane.java     Shared canvas component used by both teacher and student
 │
 ├── model/                      Serializable data transfer objects
