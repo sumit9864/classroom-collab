@@ -7,6 +7,7 @@ import com.classroom.util.InkPath;
 import java.awt.geom.Path2D;
 import java.awt.geom.PathIterator;
 import javafx.scene.transform.Scale;
+import javafx.geometry.Point2D;
 import javafx.scene.Cursor;
 import javafx.scene.Group;
 import javafx.scene.canvas.Canvas;
@@ -89,7 +90,7 @@ public class WhiteboardPane extends StackPane {
     record SurfaceState(FullState contents, List<BoardAction> undo, List<BoardAction> redo) {}
 
     SurfaceState saveSurface() {
-        finishText(true);
+        finishPendingEdits();
         return new SurfaceState(getFullState(), List.copyOf(history), List.copyOf(redoStack));
     }
 
@@ -162,7 +163,7 @@ public class WhiteboardPane extends StackPane {
     }
 
     // Shape creation drag
-    private double       shapeDragX, shapeDragY;
+    private double       shapeDragX, shapeDragY, shapeEndX, shapeEndY;
     private javafx.scene.Node previewNode = null;
 
     // ID of the shape currently being drawn via mousePressed → mouseDragged → mouseReleased.
@@ -175,7 +176,8 @@ public class WhiteboardPane extends StackPane {
     private enum SelectAction { NONE, MOVING, RESIZING }
     private SelectAction selectAction  = SelectAction.NONE;
     private int          pressedHandle = -1;
-    private javafx.geometry.Point2D dragOrigin;
+    private Point2D dragOrigin, resizeDelta;
+    private Rectangle resizeHandle;
     private double       origX, origY;
     private ShapeData    origSdCopy;
 
@@ -314,15 +316,33 @@ public class WhiteboardPane extends StackPane {
             if (currentPoints.isEmpty()) return;
             e.consume();
             appendPoint(e);
-            trailingErase.stop();
-            StrokeData stroke = strokeFrom(0);
-            currentPoints.clear();
-            clearStrokeProgress();
-            recordStroke(stroke);
-            // Erasing already affected the target. Paint final pen strokes in one pass.
-            if (!ERASER.equals(stroke.getColorHex())) drawStrokeOnly(stroke);
-            if (onStrokeDrawn != null) onStrokeDrawn.accept(stroke);
+            finishStroke();
         });
+    }
+
+    private void finishStroke() {
+        if (currentPoints.isEmpty()) return;
+        trailingErase.stop();
+        StrokeData stroke = strokeFrom(0);
+        currentPoints.clear();
+        clearStrokeProgress();
+        recordStroke(stroke);
+        // Erasing already affected the target. Paint final pen strokes in one pass.
+        if (!stroke.isEraser()) drawStrokeOnly(stroke);
+        if (onStrokeDrawn != null) onStrokeDrawn.accept(stroke);
+    }
+
+    /** Commit to the outgoing page before its ID changes. A later mouse release
+     * sees idle handlers, so it cannot create an edit on the incoming page. */
+    void finishPendingEdits() {
+        finishText(true);
+        finishStroke();
+        if (creatingShape) {
+            creatingShape = false;
+            // An empty text placement has no content to save.
+            if (drawMode != DrawMode.SHAPE_TEXT) finalizeShape(shapeEndX, shapeEndY);
+        }
+        if (selectAction != SelectAction.NONE) finishSelectionEdit();
     }
 
     private StrokeData strokeFrom(int from) {
@@ -362,8 +382,8 @@ public class WhiteboardPane extends StackPane {
                     }
                 }
                 creatingShape = true;
-                shapeDragX = e.getX();
-                shapeDragY = e.getY();
+                shapeEndX = shapeDragX = e.getX();
+                shapeEndY = shapeDragY = e.getY();
                 startPreview(e.getX(), e.getY());
 
                 // A directionless arrow has no geometry to display or share yet.
@@ -376,6 +396,8 @@ public class WhiteboardPane extends StackPane {
             if (!e.isPrimaryButtonDown()) return;
             e.consume(); // prevent ScrollPane from panning
             if (creatingShape) {
+                shapeEndX = e.getX();
+                shapeEndY = e.getY();
                 if (drawMode == DrawMode.SHAPE_ARROW && currentDragShapeId == null) {
                     if (e.getX() != shapeDragX || e.getY() != shapeDragY) beginShape(e.getX(), e.getY());
                     return;
@@ -801,15 +823,7 @@ public class WhiteboardPane extends StackPane {
         g.setOnMouseReleased(e -> {
             if (drawMode != DrawMode.SELECT || selectAction != SelectAction.MOVING) return;
             e.consume();
-            selectAction = SelectAction.NONE;
-            ShapeData sd = shapeDataMap.get(selectedShapeId);
-            if (sd != null && origSdCopy != null) {
-                if (sd.getX() != origSdCopy.getX() || sd.getY() != origSdCopy.getY()) {
-                    recordAction(new BoardAction(BoardAction.Type.SHAPE_UPDATE, null, sd.copy(), origSdCopy));
-                }
-                if (onShapeUpdated != null) onShapeUpdated.accept(sd.copy());
-            }
-            origSdCopy = null;
+            finishSelectionEdit();
         });
 
         // Double-click: edit text content (TEXT shapes only, SELECT mode)
@@ -881,6 +895,7 @@ public class WhiteboardPane extends StackPane {
             if (sd == null) return;
             e.consume();
             selectAction = SelectAction.RESIZING;
+            resizeHandle = h;
             pressedHandle = handles.indexOf(h);
             dragOrigin = shapeOverlayPane.sceneToLocal(e.getSceneX(), e.getSceneY());
             origSdCopy = sd.copy();
@@ -890,7 +905,8 @@ public class WhiteboardPane extends StackPane {
             e.consume();
             ShapeData sd = shapeDataMap.get(selectedShapeId);
             if (sd == null) return;
-            applyResize(sd, h, e, false);
+            resizeDelta = shapeOverlayPane.sceneToLocal(e.getSceneX(), e.getSceneY()).subtract(dragOrigin);
+            applyResize(sd, false);
             // Stream resize to students while dragging (throttled)
             long nowResize = System.nanoTime();
             if (nowResize - lastShapeDragNs >= SHAPE_DRAG_INTERVAL_NS) {
@@ -901,29 +917,36 @@ public class WhiteboardPane extends StackPane {
         h.setOnMouseReleased(e -> {
             if (selectAction != SelectAction.RESIZING) return;
             e.consume();
-            selectAction = SelectAction.NONE;
-            ShapeData sd = shapeDataMap.get(selectedShapeId);
-            if (sd != null) {
-                // The last drag event can precede the actual release position.
-                applyResize(sd, h, e, true);
-                if (sd.getX() != origSdCopy.getX() || sd.getY() != origSdCopy.getY()
-                        || sd.getW() != origSdCopy.getW() || sd.getH() != origSdCopy.getH()) {
-                    recordAction(new BoardAction(BoardAction.Type.SHAPE_UPDATE, null, sd.copy(), origSdCopy));
-                }
-                if (onShapeUpdated != null) onShapeUpdated.accept(sd.copy());
-            }
-            origSdCopy = null;
+            resizeDelta = shapeOverlayPane.sceneToLocal(e.getSceneX(), e.getSceneY()).subtract(dragOrigin);
+            finishSelectionEdit();
         });
         return h;
     }
 
-    private void applyResize(ShapeData sd, Rectangle handle, MouseEvent event, boolean finishing) {
+    private void finishSelectionEdit() {
+        ShapeData sd = shapeDataMap.get(selectedShapeId);
+        if (sd != null && origSdCopy != null) {
+            if (selectAction == SelectAction.RESIZING && resizeDelta != null) {
+                applyResize(sd, true);
+            }
+            if (sd.getX() != origSdCopy.getX() || sd.getY() != origSdCopy.getY()
+                    || sd.getW() != origSdCopy.getW() || sd.getH() != origSdCopy.getH()) {
+                recordAction(new BoardAction(BoardAction.Type.SHAPE_UPDATE, null, sd.copy(), origSdCopy));
+            }
+            if (onShapeUpdated != null) onShapeUpdated.accept(sd.copy());
+        }
+        selectAction = SelectAction.NONE;
+        origSdCopy = null;
+        resizeDelta = null;
+        resizeHandle = null;
+    }
+
+    private void applyResize(ShapeData sd, boolean finishing) {
         // Always measure from the press, even after the moving corner changes sides.
         double[][] original = handlePositions(origSdCopy);
         double[] start = original[pressedHandle];
-        var delta = shapeOverlayPane.sceneToLocal(event.getSceneX(), event.getSceneY()).subtract(dragOrigin);
-        double x = start[0] + delta.getX();
-        double y = start[1] + delta.getY();
+        double x = start[0] + resizeDelta.getX();
+        double y = start[1] + resizeDelta.getY();
         if (original.length == 2) {
             // Lines and arrows have ordered endpoints and signed deltas.
             if (pressedHandle == 0) updateShapeGeometry(sd, x, y, original[1][0], original[1][1]);
@@ -946,7 +969,7 @@ public class WhiteboardPane extends StackPane {
 
             // Keep the captured JavaFX node and cursor on the corner under the pointer.
             int movingCorner = top ? (left ? 0 : 1) : (left ? 3 : 2);
-            Collections.swap(handles, handles.indexOf(handle), movingCorner);
+            Collections.swap(handles, handles.indexOf(resizeHandle), movingCorner);
         }
         syncNodeFromData(sd);
         updateHandles();
@@ -1032,12 +1055,15 @@ public class WhiteboardPane extends StackPane {
     }
 
     private void replaceContents(FullState state, boolean resize) {
+        trailingErase.stop();
         clearStrokeProgress();
         currentPoints.clear();
         currentDragShapeId = null;
         previewNode = null;
         selectAction = SelectAction.NONE;
         origSdCopy = null;
+        resizeDelta = null;
+        resizeHandle = null;
         selectedShapeId = null;
         handles.clear();
         shapeOverlayPane.getChildren().clear();
