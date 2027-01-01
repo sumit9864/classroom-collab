@@ -205,11 +205,24 @@ final class DrawingTools {
                 setText(empty || value == null ? "" : value.split(" ")[0].replace("x", " × "));
             }
         });
-        size.getSelectionModel().select(2);
+        // Restoring a page can change its preset without a user resize.
+        reflectSize();
+        board.prefHeightProperty().addListener((o, old, height) -> reflectSize());
         size.setOnAction(e -> {
             String[] dimensions = size.getValue().split(" ")[0].split("x");
-            resize.accept(Double.parseDouble(dimensions[0]), Double.parseDouble(dimensions[1]));
+            double w = Double.parseDouble(dimensions[0]), h = Double.parseDouble(dimensions[1]);
+            if (w != board.getCanvasW() || h != board.getCanvasH()) resize.accept(w, h);
         });
+    }
+
+    private void reflectSize() {
+        String prefix = (int) board.getCanvasW() + "x" + (int) board.getCanvasH() + " ";
+        for (String item : size.getItems()) {
+            if (item.startsWith(prefix)) {
+                size.getSelectionModel().select(item);
+                return;
+            }
+        }
     }
 
     void showFor(WhiteboardPane pane) {
