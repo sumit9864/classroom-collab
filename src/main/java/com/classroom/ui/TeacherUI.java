@@ -47,6 +47,7 @@ public class TeacherUI {
     private TeacherServer server;
     private final ListView<String> studentListView;
     private WhiteboardPane whiteboardPane;
+    private WhiteboardPages whiteboardPages;
     private WhiteboardPane pptWhiteboardPane;
 
     // Phase 3 — PPT
@@ -141,6 +142,8 @@ public class TeacherUI {
                 id    -> { if (server != null) server.broadcast(new Message(MessageType.SHAPE_REMOVE, id, "Teacher")); }
         );
         whiteboardPane.setStrokeProgressCallback(stroke -> shareProgress(stroke, "Teacher"));
+        whiteboardPane.setCanvasSize(1280, 720);
+        whiteboardPages = new WhiteboardPages(whiteboardPane);
 
         pptWhiteboardPane = new WhiteboardPane(true, stroke -> {
             if (server != null) {
@@ -158,10 +161,9 @@ public class TeacherUI {
         pptWhiteboardPane.setStrokeProgressCallback(stroke -> shareProgress(stroke, "Teacher_PPT"));
 
         if (server != null) {
-            server.setStateSupplier(() -> new Message(MessageType.FULL_STATE, whiteboardPane.getFullState(), "Teacher"));
+            server.setStateSupplier(() -> new Message(MessageType.FULL_STATE, whiteboardPages.currentContents(), "Teacher"));
             server.setPptWhiteboardStateSupplier(() -> new Message(MessageType.FULL_STATE, pptWhiteboardPane.getFullState(), "Teacher_PPT"));
         }
-        whiteboardPane.setCanvasSize(1280, 720);
         pptWhiteboardPane.setCanvasSize(1280, 720);
         pptWhiteboardPane.setDisable(true); // no annotations until a slide is loaded
 
