@@ -18,6 +18,14 @@ final class WhiteboardPages {
     private final WhiteboardPane editor;
     private final List<Page> pages = new ArrayList<>();
     private Page active = new Page();
+    private Runnable onChange = () -> {};
+
+    void setOnChange(Runnable callback) { onChange = callback; }
+
+    boolean move(int offset) {
+        int next = pages.indexOf(active) + offset;
+        return next >= 0 && next < count() && select(pages.get(next).id);
+    }
 
     WhiteboardPages(WhiteboardPane editor) {
         this.editor = editor;
@@ -39,6 +47,7 @@ final class WhiteboardPages {
         active = new Page();
         pages.add(insertion, active);
         editor.resetSurface();
+        onChange.run();
         return active.id;
     }
 
@@ -48,6 +57,7 @@ final class WhiteboardPages {
         if (next == null || next == active) return false;
         active.saved = editor.saveSurface();
         restore(next);
+        onChange.run();
         return true;
     }
 
@@ -55,7 +65,11 @@ final class WhiteboardPages {
     boolean delete(UUID id) {
         Page target = find(id);
         if (target == null) return false;
-        if (target != active) return pages.remove(target);
+        if (target != active) {
+            pages.remove(target);
+            onChange.run();
+            return true;
+        }
 
         editor.finishPendingEdits();
         int index = pages.indexOf(target);
@@ -67,6 +81,7 @@ final class WhiteboardPages {
         } else {
             restore(pages.get(Math.min(index, pages.size() - 1)));
         }
+        onChange.run();
         return true;
     }
 

@@ -319,6 +319,155 @@ class ClassroomUiIT {
         ((ComboBox<?>)host.getScene().lookup("#board-size")).getSelectionModel().select(index);
     }
 
+    @Test void pageHistoryDrivesTheExistingToolbarAndFinishesTypingBeforeSwitching() throws Exception {
+        fx(() -> {
+            Stage host = new Stage();
+            var teacher = new TeacherUI(host, null);
+            teacher.show();
+            try {
+                WhiteboardPages pages = field(teacher, "whiteboardPages");
+                WhiteboardPane board = field(teacher, "whiteboardPane");
+                WhiteboardPane slides = field(teacher, "pptWhiteboardPane");
+                var first = pages.activeId();
+                assertEquals(1, pages.count());
+                assertEquals(1280, board.getCanvasW());
+                slides.applyStroke(new StrokeData(List.of(new double[]{32, 48}), "#333333", 3, true));
+                slides.clearAnnotations();
+                control(host, "tool-text").fire();
+                var layer = board.getChildren().get(2);
+                drag(layer, 15, 30, 265, 110);
+                var editor = (TextArea)board.lookup("#inline-text");
+                editor.setText("Draft");
+                assertEquals("Draft", pages.currentContents().shapes.get(0).getText());
+                assertTrue(board.editingText());
+                editor.appendText(" on page one");
+                var second = pages.addAfterActive();
+                assertNull(board.lookup("#inline-text"));
+                assertTrue(control(host, "undo").isDisabled());
+                assertTrue(control(host, "redo").isDisabled());
+                assertTrue(board.getShapeDataMap().isEmpty());
+                assertEquals(1280, board.getCanvasW());
+                preset(host, 1);
+                assertEquals(1024, board.getCanvasW());
+                control(host, "tool-pen").fire();
+                control(host, "layer-annotate").fire();
+                drag(board.getChildren().get(1), 30, 20, 65, 100);
+                press(host, "Undo");
+                assertFalse(control(host, "redo").isDisabled());
+
+                pages.select(first);
+                render(host);
+                assertFits(host, board);
+                var sizes = (ComboBox<?>) host.getScene().lookup("#board-size");
+                assertEquals(2, sizes.getSelectionModel().getSelectedIndex());
+                assertEquals("Draft on page one", pages.currentContents().shapes.get(0).getText());
+                assertTrue(control(host, "redo").isDisabled());
+                press(host, "Undo");
+                assertTrue(board.getShapeDataMap().isEmpty());
+                assertTrue(control(host, "undo").isDisabled());
+                assertFalse(control(host, "redo").isDisabled());
+                pages.select(second);
+                render(host);
+                assertFits(host, board);
+                assertEquals(1, sizes.getSelectionModel().getSelectedIndex());
+                press(host, "Redo");
+                assertTrue(board.getFullState().strokes.get(0).isAnnotation());
+                assertTrue(board.getShapeDataMap().isEmpty());
+                assertEquals(1, slides.undo().strokes.size());
+                assertEquals(1, pages.currentContents().strokes.size());
+                assertTrue(pages.delete(second));
+                press(host, "Redo");
+                assertEquals("Draft on page one", pages.currentContents().shapes.get(0).getText());
+                assertTrue(pages.currentContents().strokes.isEmpty());
+            } finally { host.close(); }
+        });
+    }
+
+    @Test void midResizeSwitchCommitsGeometryOnTheOriginalPageAndClearsSelection() throws Exception {
+        fx(() -> {
+            var host = new Stage();
+            var teacher = new TeacherUI(host, null);
+            teacher.show();
+            try {
+                WhiteboardPages pages = field(teacher, "whiteboardPages");
+                WhiteboardPane board = field(teacher, "whiteboardPane");
+                var first = pages.activeId();
+                zoom(host, "reset").fire();
+                render(host);
+                var layer = (Pane)board.getChildren().get(2);
+                control(host, "tool-rectangle").fire();
+                drag(layer, 160, 120, 350, 270);
+                control(host, "tool-select").fire();
+                Node group = layer.getChildren().get(0);
+                drag(group, 160, 120, 160, 120);
+                var handle = layer.getChildren().get(3);
+                pointer(handle, MouseEvent.MOUSE_PRESSED, 350, 270, 1, false);
+                pointer(handle, MouseEvent.MOUSE_DRAGGED, 90, 50, 1, false);
+                pages.addAfterActive();
+                pointer(handle, MouseEvent.MOUSE_RELEASED, 15, 16, 1, false);
+                assertTrue(control(host, "delete-shape").isDisabled());
+                assertTrue(layer.getChildren().isEmpty());
+                assertNull(board.undo());
+                pages.select(first);
+                var shape = pages.currentContents().shapes.get(0);
+                assertEquals(90, shape.getX(), .01);
+                assertEquals(50, shape.getY(), .01);
+                assertEquals(70, shape.getW(), .01);
+                assertEquals(70, shape.getH(), .01);
+                assertEquals(190, board.undo().shapes.get(0).getW(), .01);
+                assertTrue(board.undo().shapes.isEmpty());
+                assertNull(board.undo());
+            } finally { host.close(); }
+        });
+    }
+
+    @Test void existingLateJoinSnapshotContainsOnlyTheActivePageAndNoTeacherHistory() throws Exception {
+        var server = new TeacherServer(0, () -> {});
+        server.start();
+        Stage[] windows = new Stage[2];
+        StudentUI[] peer = new StudentUI[1];
+        WhiteboardPane[] boards = new WhiteboardPane[2];
+        var client = new StudentClient("127.0.0.1", server.getPort(), "Guest", message -> {
+            if (message.getType() != DISCONNECT) peer[0].handleMessage(message);
+        });
+        try {
+            fx(() -> {
+                var teacher = new TeacherUI(windows[0] = new Stage(), server);
+                teacher.show();
+                WhiteboardPages pages = field(teacher, "whiteboardPages");
+                WhiteboardPane board = boards[0] = field(teacher, "whiteboardPane");
+                drag(board.getChildren().get(1), 10, 15, 25, 30);
+                pages.addAfterActive();
+                preset(windows[0], 0);
+                control(windows[0], "layer-annotate").fire();
+                render(windows[0]);
+                drag(board.getChildren().get(1), 85, 30, 98, 50);
+                board.clearAnnotations();
+                board.undo();
+                peer[0] = new StudentUI(windows[1] = new Stage(), client);
+                peer[0].show();
+                boards[1] = field(peer[0], "whiteboardPane");
+            });
+            client.connect();
+            await(() -> boards[1].getCanvasW() == 800 && !boards[1].getFullState().strokes.isEmpty());
+            fx(() -> {
+                var snapshot = boards[1].getFullState();
+                assertEquals(1, snapshot.strokes.size());
+                assertArrayEquals(new double[]{85, 30}, snapshot.strokes.get(0).getPoints().get(0), .01);
+                assertTrue(snapshot.strokes.get(0).isAnnotation());
+                assertNull(boards[1].undo());
+                assertNull(boards[1].redo());
+                assertTrue(boards[0].canRedo().get());
+                press(windows[0], "Redo");
+            });
+            await(() -> boards[1].getFullState().strokes.isEmpty());
+        } finally {
+            client.disconnect();
+            fx(() -> { for (int i = 1; i >= 0; i--) if (windows[i] != null) windows[i].close(); });
+            server.stop();
+        }
+    }
+
     @Test void fitCentersAllPresetsAndManualZoomStaysLocalToTheWhiteboard() throws Exception {
         fx(() -> {
             Stage s = new Stage();

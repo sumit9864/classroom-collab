@@ -4,6 +4,14 @@ A LAN-based real-time classroom collaboration desktop app where a teacher hosts 
 
 ---
 
+## Phase 2C · Whiteboard page data and history
+
+This development checkpoint uses the v8 interface. The teacher still sees one whiteboard. Phase 2D will add navigation and synchronize page changes with students in v9.
+
+The teacher can now hold multiple pages in memory behind the existing editor. Each page keeps its own ink, erasures, shapes, text, annotations, canvas size and 100 most recent undoable edits. A clear can be undone even after leaving the page and returning. Page numbers can change without moving the history to another page.
+
+To check page behavior independently, run `mvn -Dtest=WhiteboardPagesTest test`. The JavaFX integration suite also checks switching during typing and resizing, the size and history controls, and the content sent to a student who joins later.
+
 ## v8 · Responsive whiteboard
 
 [Board at 85%](docs/Whiteboard-v8.png) · [Same window with the student list open at 74%](docs/Whiteboard-v8-roster.png)
@@ -25,7 +33,7 @@ The screenshots show sample lesson content rendered by the packaged app. Each ne
 
 ## v6 · Session setup and shared workspace
 
-Phase 1 of the [redesign plan](docs/APPROVED_DESIGN_AND_PLAN.md) covers the Teacher and Student forms and the controls around all four modules. The [screen designs](docs/Classroom-Collab-Updated.pdf) show the full target application. The [roadmap](docs/Classroom-Collab-Roadmap.pdf) schedules changes inside each module. Phases 2A and 2B are complete. Page history and live page navigation follow in v9.
+Phase 1 of the [redesign plan](docs/APPROVED_DESIGN_AND_PLAN.md) covers the Teacher and Student forms and the controls around all four modules. The [screen designs](docs/Classroom-Collab-Updated.pdf) show the full target application. The [roadmap](docs/Classroom-Collab-Roadmap.pdf) schedules changes inside each module. Phases 2A–2C are complete. Live page navigation follows in 2D.
 
 ## Features
 
@@ -207,6 +215,7 @@ src/main/java/com/classroom/
 │   ├── ShapePicker.java        Selection of nested and overlapping objects
 │   ├── ZoomBar.java            Per-tab zoom controls and code font sizing
 │   ├── ZoomView.java           Board and slide fitting, scrolling and file view
+│   ├── WhiteboardPages.java    Ordered teacher pages and per-page history
 │   └── WhiteboardPane.java     Shared canvas component used by both teacher and student
 │
 ├── model/                      Serializable data transfer objects

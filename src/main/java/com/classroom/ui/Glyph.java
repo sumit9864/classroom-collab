@@ -21,6 +21,10 @@ enum Glyph {
     MOON("M21 15 A10 10 0 0 1 9 3 A10 10 0 0 0 21 15 Z"),
     SUN("M17 12 A5 5 0 1 1 7 12 A5 5 0 1 1 17 12 M12 1 V4 M12 20 V23 M1 12 H4 M20 12 H23 M4 4 L6 6 M18 18 L20 20 M4 20 L6 18 M18 6 L20 4"),
     CLOSE("M5 5 L19 19 M19 5 L5 19"),
+    PREVIOUS("M15 5 L8 12 15 19"),
+    FORWARD("M9 5 L16 12 9 19"),
+    PAGES("M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M14 14 H21 V21 H14 Z"),
+    MORE("M3 12 H4 M11.5 12 H12.5 M20 12 H21"),
     NEXT("M3 12 H21 M14 5 L21 12 14 19"),
     FIT("M3 9 V3 H9 M15 3 H21 V9 M21 15 V21 H15 M9 21 H3 V15 M3 3 L10 10 M21 21 L14 14"),
     PLUS("M4 12 H20 M12 4 V20"),
@@ -49,7 +53,7 @@ enum Glyph {
         icon.setStrokeLineCap(StrokeLineCap.ROUND);
         icon.setStrokeLineJoin(StrokeLineJoin.ROUND);
         icon.getStyleClass().add(this == BRAND ? "brand-symbol" : "glyph");
-        icon.setStrokeWidth(this == BRAND ? 4 : 1.9);
+        icon.setStrokeWidth(this == BRAND ? 4 : this == MORE ? 3 : 1.9);
         double factor = size / (this == BRAND ? 36.0 : 24.0);
         icon.setScaleX(factor);
         icon.setScaleY(factor);
